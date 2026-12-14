@@ -8,7 +8,13 @@ import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
 
-fun helloEvent(): JSONObject = JSONObject().put("type", "hello").put("phone", Build.MODEL)
+/** Says which phone this is and what it shares, so the PC can hide the menus for what is off. */
+fun helloEvent(context: Context): JSONObject = JSONObject()
+    .put("type", "hello")
+    .put("phone", Build.MODEL)
+    .put("share", JSONObject()
+        .put("notifications", Share.get(context, Share.NOTIFICATIONS))
+        .put("calls", Share.get(context, Share.CALLS)))
 
 fun notificationJson(context: Context, sbn: StatusBarNotification): JSONObject {
     val extras = sbn.notification.extras
