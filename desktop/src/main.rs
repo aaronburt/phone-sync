@@ -147,6 +147,15 @@ fn show_pair(ui: &MainWindow, key: &str) {
 }
 
 /// The QR code as a black and white picture with the four-module white border scanners need.
+/// Puts a notification's text on one line. A long email has many lines, and the list rows only have room for one.
+fn one_line(text: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match flat.char_indices().nth(300) {
+        Some((end, _)) => flat[..end].to_string(),
+        None => flat,
+    }
+}
+
 fn qr_image(text: &str) -> Image {
     const SCALE: usize = 8;
     const BORDER: usize = 4;
@@ -171,8 +180,8 @@ fn refresh(ui: &MainWindow, state: &Shared) {
         .iter()
         .map(|n| NotifItem {
             app: n.app.clone().into(),
-            title: n.title.clone().into(),
-            text: n.text.clone().into(),
+            title: one_line(&n.title).into(),
+            text: one_line(&n.text).into(),
             when: ago(now, n.time_ms).into(),
             initial: n.app.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
             color: app_color(&n.app),
@@ -261,5 +270,16 @@ mod tests {
     fn duration_labels() {
         assert_eq!(duration(0), "—");
         assert_eq!(duration(65), "1:05");
+    }
+}
+
+#[cfg(test)]
+mod one_line_tests {
+    use super::one_line;
+
+    #[test]
+    fn joins_lines_and_cuts_long_text() {
+        assert_eq!(one_line("Hi\n\nthere \t you"), "Hi there you");
+        assert_eq!(one_line(&"é".repeat(500)).chars().count(), 300);
     }
 }

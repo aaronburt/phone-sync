@@ -187,16 +187,16 @@ export component MainWindow inherits Window {
                     Text {
                         text: root.update-status;
                         font-size: 12px;
-                        color: #59636E;
+                        color: Theme.text-3;
                         wrap: word-wrap;
                     }
                     Rectangle {
                         height: 34px;
                         border-width: 1px;
-                        border-color: #D5DAE0;
+                        border-color: Theme.border-strong;
                         border-radius: 6px;
-                        background: update.has-hover ? #F4F6F8 : #FFFFFF;
-                        Text { text: root.update-button; font-size: 13px; color: #1B1F24; }
+                        background: update.has-hover ? Theme.hover : Theme.raised;
+                        Text { text: root.update-button; font-size: 13px; color: Theme.text; }
                         update := TouchArea { clicked => { root.update-clicked(); } }
                     }
                 }
@@ -251,6 +251,7 @@ export component MainWindow inherits Window {
                 ListView {
                     for n in root.notifications: Rectangle {
                         height: 78px;
+                        clip: true;
                         HorizontalLayout {
                             padding-top: 12px;
                             padding-bottom: 12px;
@@ -272,8 +273,8 @@ export component MainWindow inherits Window {
                                     Text { text: n.app; font-size: 12px; font-weight: 600; color: Theme.text; }
                                     Text { text: n.when; font-size: 12px; color: Theme.text-3; }
                                 }
-                                Text { text: n.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; }
-                                Text { text: n.text; font-size: 14px; color: Theme.text-2; overflow: elide; }
+                                Text { text: n.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; wrap: no-wrap; }
+                                Text { text: n.text; font-size: 14px; color: Theme.text-2; overflow: elide; wrap: no-wrap; }
                             }
                         }
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.divider; }
