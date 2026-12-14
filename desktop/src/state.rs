@@ -63,7 +63,7 @@ impl State {
                 self.phone = e.str_field("phone");
                 self.last_hello = Some(Instant::now());
                 let share = e.get("share");
-                let shares = |name: &str| share.and_then(|s| s.get(name)).map_or(true, |v| v.as_bool().unwrap_or(true));
+                let shares = |name: &str| share.and_then(|s| s.get(name)).is_none_or(|v| v.as_bool().unwrap_or(true));
                 self.hides_notifications = !shares("notifications");
                 self.hides_calls = !shares("calls");
             }
@@ -92,7 +92,7 @@ impl State {
     }
 
     fn sort_notifications(&mut self) {
-        self.notifications.sort_by(|a, b| b.time_ms.cmp(&a.time_ms));
+        self.notifications.sort_by_key(|a| std::cmp::Reverse(a.time_ms));
         self.notifications.truncate(MAX_NOTIFICATIONS);
     }
 }

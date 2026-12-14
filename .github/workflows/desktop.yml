@@ -3,9 +3,9 @@ name: Desktop
 on:
   push:
     branches: [main]
-    paths: ['desktop/**', '.github/workflows/desktop.yml', '.github/scripts/**']
+    paths: ['desktop/**', '.github/workflows/desktop.yml', '.github/scripts/next-version.sh', '.github/scripts/screenshots.sh']
   pull_request:
-    paths: ['desktop/**', '.github/workflows/desktop.yml', '.github/scripts/**']
+    paths: ['desktop/**', '.github/workflows/desktop.yml', '.github/scripts/next-version.sh', '.github/scripts/screenshots.sh']
   workflow_dispatch:
 
 # One run at a time per branch, so two runs can't pick the same version number.
@@ -25,7 +25,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # all tags, to find the last desktop-v* tag
 
@@ -43,8 +43,12 @@ jobs:
         with:
           workspaces: desktop
 
-      # Tests run in the release profile so the dependencies are built once, not once for
-      # tests and again for the release build.
+      # Lint and tests run in the release profile so the dependencies are built once, not once
+      # for debug/tests and again for the release build.
+      - name: Lint
+        working-directory: desktop
+        run: cargo clippy --release --all-targets -- -D warnings
+
       - name: Test
         working-directory: desktop
         run: cargo test --release
@@ -57,7 +61,7 @@ jobs:
           cargo build --release
           cp target/release/phonesync.exe "../phonesync-desktop-v$VERSION-windows-x64.exe"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop
           path: phonesync-desktop-v*.exe
@@ -71,9 +75,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: desktop
           path: dist
@@ -92,7 +96,7 @@ jobs:
         run: if cmp -s ci-screenshots/light-calls.png ci-screenshots/dark-calls.png; then echo "light and dark pictures are identical" >&2; exit 1; fi
 
       - id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: ci-screenshots/*.png
@@ -109,7 +113,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: desktop
           path: dist

@@ -61,7 +61,7 @@ fn data_codewords(data: &[u8]) -> Vec<u8> {
     let capacity = DATA_CODEWORDS * 8;
     let terminator = (capacity - bits.len()).min(4);
     push_bits(&mut bits, 0, terminator);
-    while bits.len() % 8 != 0 {
+    while !bits.len().is_multiple_of(8) {
         bits.push(false);
     }
     let mut bytes: Vec<u8> = bits.chunks(8).map(|c| c.iter().fold(0u8, |acc, &b| (acc << 1) | b as u8)).collect();
