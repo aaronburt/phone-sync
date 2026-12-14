@@ -1,0 +1,269 @@
+import { ListView } from "std-widgets.slint";
+
+export struct NotifItem {
+    app: string,
+    title: string,
+    text: string,
+    when: string,
+    initial: string,
+    color: color,
+}
+
+export struct CallItem {
+    kind: string,
+    name: string,
+    number: string,
+    when: string,
+    duration: string,
+    missed: bool,
+}
+
+component NavButton inherits Rectangle {
+    in property <string> label;
+    in property <string> badge;
+    in property <bool> active;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 6px;
+    background: root.active ? #E8F1FB : (touch.has-hover ? #EEF1F4 : transparent);
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.label;
+            color: root.active ? #0F5BA8 : #3D4651;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.badge;
+            color: #59636E;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component HeaderCell inherits Text {
+    color: #59636E;
+    font-size: 12px;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+export component MainWindow inherits Window {
+    title: "PhoneSync";
+    background: #FFFFFF;
+    min-width: 760px;
+    min-height: 480px;
+    preferred-width: 1000px;
+    preferred-height: 640px;
+
+    in property <string> phone-name;
+    in property <string> phone-detail;
+    in property <bool> connected;
+    in property <string> error-text;
+    in property <[NotifItem]> notifications;
+    in property <[CallItem]> calls;
+    in property <string> missed-badge;
+    in-out property <int> tab: 0;
+    callback clear-notifications();
+
+    HorizontalLayout {
+        // Sidebar
+        Rectangle {
+            width: 260px;
+            background: #F7F8FA;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 20px;
+                alignment: start;
+
+                Rectangle {
+                    background: #FFFFFF;
+                    border-width: 1px;
+                    border-color: #E3E7EB;
+                    border-radius: 8px;
+                    height: 84px;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 6px;
+                        Text {
+                            text: root.phone-name;
+                            font-size: 15px;
+                            font-weight: 600;
+                            color: #1B1F24;
+                            overflow: elide;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                y: 4px;
+                                background: root.connected ? #1A7F37 : #8A949E;
+                            }
+                            Text {
+                                text: root.connected ? "Connected" : "Not connected";
+                                font-size: 12px;
+                                color: root.connected ? #1A7F37 : #59636E;
+                            }
+                        }
+                        Text {
+                            text: root.phone-detail;
+                            font-size: 12px;
+                            color: #59636E;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    NavButton {
+                        label: "Notifications";
+                        badge: root.notifications.length > 0 ? root.notifications.length : "";
+                        active: root.tab == 0;
+                        clicked => { root.tab = 0; }
+                    }
+                    NavButton {
+                        label: "Call log";
+                        badge: root.missed-badge;
+                        active: root.tab == 1;
+                        clicked => { root.tab = 1; }
+                    }
+                }
+
+                Text {
+                    text: "Local network only";
+                    font-size: 11px;
+                    color: #59636E;
+                    horizontal-alignment: left;
+                }
+            }
+        }
+        Rectangle { width: 1px; background: #E3E7EB; }
+
+        // Content
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            if root.error-text != "": Rectangle {
+                background: #FDECEA;
+                border-radius: 6px;
+                height: 36px;
+                Text {
+                    text: root.error-text;
+                    color: #B42318;
+                    font-size: 13px;
+                    x: 12px;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.tab == 0: VerticalLayout {
+                spacing: 16px;
+                HorizontalLayout {
+                    Text {
+                        text: "Notifications";
+                        font-size: 22px;
+                        font-weight: 600;
+                        color: #1B1F24;
+                        horizontal-stretch: 1;
+                    }
+                    Rectangle {
+                        width: 90px;
+                        height: 34px;
+                        border-width: 1px;
+                        border-color: #D5DAE0;
+                        border-radius: 6px;
+                        background: clear.has-hover ? #F4F6F8 : #FFFFFF;
+                        Text { text: "Clear all"; font-size: 13px; color: #1B1F24; }
+                        clear := TouchArea { clicked => { root.clear-notifications(); } }
+                    }
+                }
+                if root.notifications.length == 0: Text {
+                    text: root.connected ? "No notifications right now." : "Waiting for your phone. Open PhoneSync on it and pick this PC.";
+                    color: #59636E;
+                    font-size: 14px;
+                }
+                ListView {
+                    for n in root.notifications: Rectangle {
+                        height: 78px;
+                        HorizontalLayout {
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 14px;
+                            Rectangle {
+                                width: 36px;
+                                height: 36px;
+                                y: 0px;
+                                border-radius: 8px;
+                                background: n.color;
+                                Text { text: n.initial; color: #FFFFFF; font-size: 14px; font-weight: 700; }
+                            }
+                            VerticalLayout {
+                                spacing: 3px;
+                                horizontal-stretch: 1;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Text { text: n.app; font-size: 12px; font-weight: 600; color: #1B1F24; }
+                                    Text { text: n.when; font-size: 12px; color: #59636E; }
+                                }
+                                Text { text: n.title; font-size: 14px; font-weight: 600; color: #1B1F24; overflow: elide; }
+                                Text { text: n.text; font-size: 14px; color: #3D4651; overflow: elide; }
+                            }
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: #EEF1F4; }
+                    }
+                }
+            }
+
+            if root.tab == 1: VerticalLayout {
+                spacing: 12px;
+                Text { text: "Call log"; font-size: 22px; font-weight: 600; color: #1B1F24; }
+                if root.calls.length == 0: Text {
+                    text: root.connected ? "No calls to show." : "Waiting for your phone.";
+                    color: #59636E;
+                    font-size: 14px;
+                }
+                Rectangle {
+                    height: 32px;
+                    background: #F7F8FA;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        HeaderCell { text: "Type"; width: 110px; }
+                        HeaderCell { text: "Contact"; width: 190px; }
+                        HeaderCell { text: "Number"; width: 150px; }
+                        HeaderCell { text: "When"; width: 130px; }
+                        HeaderCell { text: "Duration"; }
+                    }
+                }
+                ListView {
+                    for c in root.calls: Rectangle {
+                        height: 44px;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            Text { text: c.kind; width: 110px; font-size: 13px; font-weight: 500; color: c.missed ? #B42318 : #1B1F24; vertical-alignment: center; }
+                            Text { text: c.name; width: 190px; font-size: 14px; font-weight: 500; color: #1B1F24; vertical-alignment: center; overflow: elide; }
+                            Text { text: c.number; width: 150px; font-size: 14px; color: #59636E; vertical-alignment: center; }
+                            Text { text: c.when; width: 130px; font-size: 14px; color: #59636E; vertical-alignment: center; }
+                            Text { text: c.duration; font-size: 14px; color: #59636E; vertical-alignment: center; }
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: #EEF1F4; }
+                    }
+                }
+            }
+        }
+    }
+}
