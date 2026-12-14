@@ -61,10 +61,43 @@ jobs:
           cargo build --release
           cp target/release/phonesync.exe "../phonesync-desktop-v$VERSION-windows-x64.exe"
 
+      # Inno Setup is on the GitHub Windows runners; install it only if that ever changes.
+      - name: Build the installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$env:VERSION" "/DExe=$PWD\desktop\target\release\phonesync.exe" "/DOut=$PWD" desktop\installer\phonesync.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Installs, upgrades over that, then uninstalls, and checks that the pairing key outlives all three.
+      - name: Test the installer
+        shell: pwsh
+        run: |
+          $setup = (Get-Item phonesync-setup-v*.exe).FullName
+          $data = Join-Path $env:APPDATA 'PhoneSync'
+          $key = '0123456789abcdef0123456789abcdef'
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content -NoNewline -Path "$data\key" -Value $key
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\PhoneSync'
+          $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          foreach ($round in 'install', 'upgrade') {
+            Start-Process $setup -ArgumentList $silent -Wait
+            if (-not (Test-Path "$app\phonesync.exe")) { throw "no phonesync.exe after $round" }
+            if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\PhoneSync.lnk")) { throw "no Start menu shortcut after $round" }
+          }
+          Start-Process "$app\unins000.exe" -ArgumentList $silent -Wait
+          if (Test-Path "$app\phonesync.exe") { throw 'phonesync.exe is still there after uninstall' }
+          if ((Get-Content -Raw "$data\key") -ne $key) { throw 'the pairing key did not survive' }
+
       - uses: actions/upload-artifact@v7
         with:
           name: desktop
-          path: phonesync-desktop-v*.exe
+          path: |
+            phonesync-desktop-v*.exe
+            phonesync-setup-v*.exe
 
   # Takes pictures of each tab, light and dark, with a fake phone. They are for reviewing the look of a
   # change. A failure here does not stop a release.
