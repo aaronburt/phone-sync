@@ -34,13 +34,9 @@ pub fn replace(path: &PathBuf) -> io::Result<String> {
     Ok(key)
 }
 
-/// `%APPDATA%\PhoneSync\key` on Windows. The fallbacks only matter when developing on another system.
+/// `%APPDATA%\PhoneSync\key` on Windows (see `config`).
 pub fn key_path() -> PathBuf {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("PhoneSync").join("key")
+    crate::config::file("key")
 }
 
 /// The link the phone's camera opens.

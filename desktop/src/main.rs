@@ -1,6 +1,7 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod base64;
+mod config;
 mod json;
 mod pairing;
 mod qr;
@@ -35,7 +36,7 @@ fn main() {
     let key: server::Key = Arc::new(Mutex::new(first_key));
 
     // Once a phone has said hello with the key, the PC remembers that it is paired.
-    let paired_path = key_path.with_file_name("paired");
+    let paired_path = config::file("paired");
     state.lock().unwrap().paired = paired_path.exists();
 
     // HTTP server: the phone posts events here.
@@ -74,7 +75,7 @@ fn main() {
     });
 
     // "Mark all seen": the mark is a time kept in a small file next to the key.
-    let seen_path = key_path.with_file_name("missed_seen");
+    let seen_path = config::file("missed_seen");
     state.lock().unwrap().missed_seen_ms = std::fs::read_to_string(&seen_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     ui.on_mark_calls_seen({
         let (state, weak) = (state.clone(), ui.as_weak());
@@ -116,7 +117,7 @@ fn main() {
                 match pairing::replace(&key_path) {
                     Ok(new_key) => {
                         // The phone that was paired has the old key, so this PC is not paired any more.
-                        let _ = std::fs::remove_file(key_path.with_file_name("paired"));
+                        let _ = std::fs::remove_file(config::file("paired"));
                         state.lock().unwrap().paired = false;
                         show_pair(&ui, &new_key);
                         *key.lock().unwrap() = new_key;
