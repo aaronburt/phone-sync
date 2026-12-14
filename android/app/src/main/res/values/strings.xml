@@ -10,7 +10,10 @@
     <string name="share_calls_help">Recent calls only. Off hides Call log on the PC</string>
     <string name="card_apps">Apps</string>
     <string name="apps_summary_all">Notifications from every app are sent</string>
-    <string name="apps_summary_some">%1$d apps turned off</string>
+    <plurals name="apps_summary_some">
+        <item quantity="one">%1$d app turned off</item>
+        <item quantity="other">%1$d apps turned off</item>
+    </plurals>
     <string name="apps_choose_button">Choose apps</string>
     <string name="apps_title">Choose apps</string>
     <string name="apps_help">Notifications from apps that are turned off are not sent to the PC.</string>
