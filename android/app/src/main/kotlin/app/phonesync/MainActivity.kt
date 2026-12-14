@@ -142,7 +142,7 @@ class MainActivity : Activity() {
         contactSwitch.isChecked = Share.get(this, Share.CONTACTS) && Contacts.granted(this)
         clipboardSwitch.isChecked = Share.get(this, Share.CLIPBOARD)
         val turnedOff = Apps.blocked(this).size
-        appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else getString(R.string.apps_summary_some, turnedOff)
+        appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else resources.getQuantityString(R.plurals.apps_summary_some, turnedOff, turnedOff)
         refreshing = false
         val pc = PcStore.get(this)
         if (pc == null) {
