@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "app.phonesync"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "app.phonesync"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         // CI passes the real numbers (see .github/workflows/android.yml).
         versionCode = providers.gradleProperty("appVersionCode").map(String::toInt).getOrElse(1)
         versionName = providers.gradleProperty("appVersionName").getOrElse("0.0-dev")
@@ -22,7 +22,17 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    lint {
+        warningsAsErrors = true
+        // OldTargetApi compares targetSdk against the newest platform installed on the runner
+        // (API 36+ / 37+ on GitHub Actions), beyond AGP 8.7.3's tested max of API 35.
+        disable += "OldTargetApi"
+    }
 }
 
-// No dependencies: the app uses only the Android SDK (and the Kotlin standard library
-// that the Kotlin plugin adds).
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
+// No runtime dependencies: the app uses only the Android SDK (and the Kotlin standard library
+// that the Kotlin plugin adds). JUnit is used for JVM unit tests only.
