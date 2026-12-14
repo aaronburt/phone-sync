@@ -13,6 +13,16 @@ post fake events. Use it only on a network you trust. HTTPS is planned next (see
 - `desktop/`: Rust + Slint app. Std-only HTTP server, own QR code encoder, small JSON reader.
 - `android/`: Kotlin app using only the Android SDK. One debug screen that lists permissions and logs every send.
 
+## What it does
+
+- **Notifications and call log** from the phone, on the PC. Contact names and photos in the call log when the phone is allowed to read contacts.
+- **Windows notifications** for new phone notifications and missed calls (Settings can turn this off).
+- **Tray**: closing the window keeps PhoneSync in the tray (right-click: Open, Start with Windows, Quit). Starting it again shows the window.
+- **Start with Windows**: a switch in Settings, and a checkbox in the installer. Started this way, only the tray icon shows.
+- **Phone status**: battery, charging and Wi-Fi/mobile data show in the sidebar.
+- **Per-app filter** on the phone: Choose apps turns off the apps whose notifications should not be sent.
+- **Clipboard**, off until both sides turn it on. Text copied on the PC lands on the phone's clipboard within a few seconds (the phone asks the PC every 3 seconds while this is on). Android does not let an app read the clipboard in the background, so the other way is by hand: Share > PhoneSync, or the Send clipboard button in the app, and it lands on the PC's clipboard.
+
 ## Run the desktop app
 
 ```
@@ -31,7 +41,8 @@ Install the APK, then in the app:
 1. Open notification access settings and turn PhoneSync on. On Android 13+ a sideloaded app
    may need "Allow restricted settings" first (app info page, top-right menu).
 2. Tap Allow call log.
-3. Pair: on the PC, open **Pair a phone** (it opens by itself on first run), scan the code with the phone's
+3. Optional: Show contact names and photos (asks for the contacts permission), Choose apps, Share the clipboard.
+4. Pair: on the PC, open **Pair a phone** (it opens by itself on first run), scan the code with the phone's
    camera, tap the link it offers, and tap Pair. The key is saved in `%APPDATA%\PhoneSync\key` on the PC.
    **Make a new key** there disconnects the paired phone.
 
@@ -41,11 +52,16 @@ Phone to PC: `POST /events` with `Authorization: Bearer <key>`, `Content-Length`
 
 | type | fields |
 | --- | --- |
-| `hello` | `phone` |
+| `hello` | `phone`, `share` (`notifications`, `calls`, `clipboard`: booleans), `battery` (percent), `charging` (boolean), `network` (`wifi`, `mobile`, `ethernet`, `other`, `none`). Sent every 30 seconds |
 | `notifications_snapshot` | `notifications`: list of the objects below, without `type` |
 | `notification_posted` | `key`, `package`, `app`, `title`, `text`, `time` (ms since epoch) |
 | `notification_removed` | `key` |
+| `app_icon` | `package`, `size`, `rgba` (base64 of `size` x `size` RGBA pixels) |
+| `contact_photo` | `number` (as in the call log), `size`, `rgba` |
+| `clipboard` | `text`: put on the PC's clipboard, if the PC has clipboard sharing on |
 | `calls_snapshot` | `calls`: list of `{id, kind, name, number, start, duration}`; `kind` is incoming, outgoing, missed or rejected; `start` in ms, `duration` in seconds |
+
+The phone also asks for the PC's clipboard: `GET /clipboard` with the same `Authorization` header and, after the first question, `?after=<id>`. The PC answers 204 with `X-Clip-Id: <id>` when there is nothing newer (the first question always gets this, so old text is never pasted), or 200 with the text as UTF-8 and the new `X-Clip-Id`.
 
 Pairing link in the QR code: `phonesync://pair?h=<IPv4 address>:<port>&k=<32 hex characters>`.
 

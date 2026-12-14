@@ -1,6 +1,7 @@
 package app.phonesync
 
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.CallLog
@@ -23,6 +24,14 @@ class SyncService : NotificationListenerService() {
         }
     }
 
+    /** While the clipboard is shared, asks the PC for its clipboard text every few seconds. */
+    private val clipboardTick = object : Runnable {
+        override fun run() {
+            if (Share.get(this@SyncService, Share.CLIPBOARD)) Clipboard.poll(this@SyncService)
+            handler.postDelayed(this, 3_000)
+        }
+    }
+
     private val callsChanged = Runnable { sendCalls() }
 
     private val callObserver = object : ContentObserver(handler) {
@@ -41,6 +50,7 @@ class SyncService : NotificationListenerService() {
         }
         SyncLog.add("listening for notifications")
         handler.post(helloTick)
+        handler.post(clipboardTick)
         resync()
     }
 
@@ -95,8 +105,15 @@ class SyncService : NotificationListenerService() {
             Sender.send(this, JSONObject().put("type", "calls_snapshot").put("calls", JSONArray()))
             return
         }
-        val calls = callsSnapshot(this)
-        if (calls == null) SyncLog.add("call log permission missing, calls not sent") else Sender.send(this, calls)
+        val photos = HashMap<String, Uri>()
+        val calls = callsSnapshot(this, photos)
+        if (calls == null) {
+            SyncLog.add("call log permission missing, calls not sent")
+            return
+        }
+        Sender.send(this, calls)
+        // One request per photo, like the icons.
+        for (event in Contacts.photoEvents(this, photos)) Sender.send(this, event)
     }
 
     companion object {

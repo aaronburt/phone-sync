@@ -1,5 +1,5 @@
 //! Where the app keeps its files: one folder, `%APPDATA%\PhoneSync`, that the installer never touches.
-//! Everything the app saves goes in here (today that is just the pairing key), so an update or a
+//! Everything the app saves goes in here (the pairing key and a few small settings), so an update or a
 //! reinstall keeps it. Add a new saved file with `file("name")` rather than choosing a new place.
 
 use std::path::PathBuf;
@@ -16,6 +16,19 @@ pub fn dir() -> PathBuf {
 /// A file inside the config folder. The folder is made when the file is written, not here.
 pub fn file(name: &str) -> PathBuf {
     dir().join(name)
+}
+
+/// A yes/no setting, kept in a small file that holds `1` or `0`. `default` is used until it is first set.
+pub fn flag(name: &str, default: bool) -> bool {
+    match std::fs::read_to_string(file(name)) {
+        Ok(text) => text.trim() != "0",
+        Err(_) => default,
+    }
+}
+
+pub fn set_flag(name: &str, on: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir())?;
+    std::fs::write(file(name), if on { "1" } else { "0" })
 }
 
 #[cfg(test)]

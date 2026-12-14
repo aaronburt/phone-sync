@@ -23,9 +23,17 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName=PhoneSync
 UninstallDisplayIcon={app}\phonesync.exe
+SetupIconFile=..\icon\icon.ico
+
+[Tasks]
+Name: "autostart"; Description: "Start PhoneSync when I sign in to Windows (it stays in the tray)"
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
+
+[Registry]
+; The same value the app's own "Start with Windows" switch writes.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "PhoneSync"; ValueData: """{app}\phonesync.exe"" --background"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Icons]
 Name: "{autoprograms}\PhoneSync"; Filename: "{app}\phonesync.exe"

@@ -26,7 +26,7 @@ min=60000
 curl --fail --silent --show-error -X POST "http://127.0.0.1:47821/events" \
   -H "Authorization: Bearer $key" --data-binary @- <<JSON
 {"events": [
-  {"type": "hello", "phone": "Pixel 8"},
+  {"type": "hello", "phone": "Pixel 8", "battery": 78, "charging": true, "network": "wifi", "share": {"notifications": true, "calls": true, "clipboard": true}},
   {"type": "notifications_snapshot", "notifications": [
     {"key": "1", "package": "com.google.android.apps.messaging", "app": "Messages", "title": "Sam", "text": "Are we still on for dinner at 7?", "time": $((now - 2 * min))},
     {"key": "2", "package": "com.whatsapp", "app": "WhatsApp", "title": "Family", "text": "Mum: Photos from the weekend are in the album now", "time": $((now - 14 * min))},
