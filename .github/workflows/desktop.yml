@@ -61,6 +61,18 @@ jobs:
           cargo build --release
           cp target/release/phonesync.exe "../phonesync-desktop-v$VERSION-windows-x64.exe"
 
+      # The exe must carry the app icon (resource group 1, which the tray icon also loads).
+      - name: Check the exe has its icon
+        shell: pwsh
+        run: |
+          Add-Type -Namespace Win -Name Res -MemberDefinition @'
+          [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryEx(string file, IntPtr h, uint flags);
+          [DllImport("kernel32.dll")] public static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);
+          '@
+          $module = [Win.Res]::LoadLibraryEx("$PWD\desktop\target\release\phonesync.exe", [IntPtr]::Zero, 2) # as a data file
+          if ($module -eq [IntPtr]::Zero) { throw 'cannot open the exe' }
+          if ([Win.Res]::FindResource($module, [IntPtr]1, [IntPtr]14) -eq [IntPtr]::Zero) { throw 'the exe has no icon' }
+
       # Inno Setup is on the GitHub Windows runners; install it only if that ever changes.
       - name: Build the installer
         shell: pwsh
@@ -86,10 +98,12 @@ jobs:
           foreach ($round in 'install', 'upgrade') {
             Start-Process $setup -ArgumentList $silent -Wait
             if (-not (Test-Path "$app\phonesync.exe")) { throw "no phonesync.exe after $round" }
+            if (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').PhoneSync) { throw "no start-with-Windows entry after $round" }
             if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\PhoneSync.lnk")) { throw "no Start menu shortcut after $round" }
           }
           Start-Process "$app\unins000.exe" -ArgumentList $silent -Wait
           if (Test-Path "$app\phonesync.exe") { throw 'phonesync.exe is still there after uninstall' }
+          if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').PhoneSync) { throw 'the start-with-Windows entry is still there after uninstall' }
           if ((Get-Content -Raw "$data\key") -ne $key) { throw 'the pairing key did not survive' }
 
       - uses: actions/upload-artifact@v7

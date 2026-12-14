@@ -8,6 +8,9 @@ mod qr;
 mod server;
 mod shot;
 mod state;
+#[cfg_attr(windows, path = "sys_windows.rs")]
+#[cfg_attr(not(windows), path = "sys_other.rs")]
+mod sys;
 mod update;
 
 use slint::{Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
@@ -23,6 +26,10 @@ const HTTP_PORT: u16 = 47821;
 type Shared = Arc<Mutex<State>>;
 
 fn main() {
+    // Only one copy runs. Starting another (the Start menu, or the installer's "Start PhoneSync") shows the first one's window.
+    if std::env::var_os("PHONESYNC_SHOTS").is_none() && sys::wake_running_copy() {
+        return;
+    }
     let state: Shared = Arc::new(Mutex::new(State::default()));
     let ui = MainWindow::new().unwrap();
     let mut error = String::new();
@@ -44,15 +51,21 @@ fn main() {
         Ok(listener) => {
             let (state, weak, key) = (state.clone(), ui.as_weak(), key.clone());
             let handler: server::Handler = Arc::new(move |body| {
-                let first_hello = {
+                let (first_hello, toasts) = {
                     let mut s = state.lock().unwrap();
                     let was_paired = s.paired;
                     s.apply(body)?;
                     s.paired = s.paired || s.last_hello.is_some();
-                    s.paired && !was_paired
+                    (s.paired && !was_paired, s.take_toasts())
                 };
                 if first_hello {
                     let _ = std::fs::write(&paired_path, "1");
+                }
+                // Windows notifications, when the user has them on. Three at most at once, so a burst is not a flood.
+                if !toasts.is_empty() && config::flag("toasts", true) {
+                    for toast in toasts.iter().take(3) {
+                        sys::notify(&toast.title, &one_line(&toast.text));
+                    }
                 }
                 let state = state.clone();
                 let _ = weak.upgrade_in_event_loop(move |ui| refresh(&ui, &state));
@@ -96,6 +109,31 @@ fn main() {
         move || {
             if let Some(ui) = weak.upgrade() {
                 refresh(&ui, &state);
+            }
+        }
+    });
+    // Settings: starting with Windows (kept by Windows itself) and Windows notifications (a flag file).
+    ui.set_can_autostart(cfg!(windows));
+    ui.set_autostart(sys::autostart_enabled());
+    ui.on_autostart_toggled({
+        let weak = ui.as_weak();
+        move |on| {
+            if let Err(e) = sys::set_autostart(on) {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_error_text(format!("Can't change starting with Windows: {e}").into());
+                    ui.set_autostart(sys::autostart_enabled());
+                }
+            }
+        }
+    });
+    ui.set_toasts(config::flag("toasts", true));
+    ui.on_toasts_toggled({
+        let weak = ui.as_weak();
+        move |on| {
+            if let Err(e) = config::set_flag("toasts", on) {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_error_text(format!("Can't save the setting: {e}").into());
+                }
             }
         }
     });
@@ -175,9 +213,31 @@ fn main() {
         }
     });
 
+    // The tray icon keeps the program running when its window is closed.
+    let tray_ui = Mutex::new(ui.as_weak());
+    sys::start_tray(move |action| {
+        let weak = tray_ui.lock().unwrap().clone();
+        let _ = slint::invoke_from_event_loop(move || match action {
+            sys::TrayAction::Open => {
+                if let Some(ui) = weak.upgrade() {
+                    let _ = ui.show();
+                    ui.window().set_minimized(false);
+                }
+            }
+            sys::TrayAction::Quit => {
+                let _ = slint::quit_event_loop();
+            }
+        });
+    });
+
     refresh(&ui, &state);
     let _shots = shot::start_if_requested(&ui); // CI only: see shot.rs
-    ui.run().unwrap();
+    // Started by Windows at sign-in (`--background`), the window stays closed and only the tray icon shows. The first run always shows it, to pair.
+    if !(std::env::args().any(|a| a == "--background") && !first_run) {
+        ui.show().unwrap();
+    }
+    slint::run_event_loop_until_quit().unwrap();
+    sys::remove_tray();
 }
 
 /// Fills in the Pair a phone tab: this PC's address and the QR code of the pairing link.

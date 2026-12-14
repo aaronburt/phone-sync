@@ -31,6 +31,13 @@ pub struct Call {
     pub duration_s: i64,
 }
 
+/// Something to tell the user about right away, as a Windows notification.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Toast {
+    pub title: String,
+    pub text: String,
+}
+
 /// An app icon as straight (not premultiplied) RGBA pixels, `side` by `side`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Icon {
@@ -55,6 +62,8 @@ pub struct State {
     pub paired: bool,
     pub hides_notifications: bool,
     pub hides_calls: bool,
+    /// New things since the last time the caller took them. See [`State::take_toasts`].
+    toasts: Vec<Toast>,
 }
 
 impl State {
@@ -91,6 +100,11 @@ impl State {
             }
             "notification_posted" => {
                 let n = notification(e);
+                // A notification that comes again with the same words (Android does this) is not news.
+                if !self.notifications.iter().any(|old| old.key == n.key && old.title == n.title && old.text == n.text) {
+                    let title = if n.title.is_empty() { n.app.clone() } else { format!("{}: {}", n.app, n.title) };
+                    self.toasts.push(Toast { title, text: n.text.clone() });
+                }
                 self.notifications.retain(|old| old.key != n.key);
                 self.notifications.push(n);
                 self.sort_notifications();
@@ -112,11 +126,25 @@ impl State {
             }
             "calls_snapshot" => {
                 let items = e.get("calls").and_then(Value::as_array).ok_or("missing calls")?;
-                self.calls = items.iter().take(MAX_CALLS).map(call).collect();
+                let calls: Vec<Call> = items.iter().take(MAX_CALLS).map(call).collect();
+                // Only calls that appear after a list was already here are news. The first list after the
+                // app starts, or after sharing was off, is history.
+                if !self.calls.is_empty() {
+                    for c in calls.iter().filter(|c| c.kind == "missed" && !self.calls.iter().any(|old| old.id == c.id)) {
+                        let who = if c.name.is_empty() { c.number.clone() } else { c.name.clone() };
+                        self.toasts.push(Toast { title: "Missed call".into(), text: who });
+                    }
+                }
+                self.calls = calls;
             }
             other => return Err(format!("unknown event type {other:?}")),
         }
         Ok(())
+    }
+
+    /// The notifications to show since the last call, oldest first.
+    pub fn take_toasts(&mut self) -> Vec<Toast> {
+        std::mem::take(&mut self.toasts)
     }
 
     /// Missed calls that were not marked seen yet. The "N missed" badge shows this.
@@ -255,6 +283,28 @@ mod tests {
         assert_eq!(s.calls[0].kind, "missed");
         s.apply(&events(r#"{"type":"calls_snapshot","calls":[]}"#)).unwrap();
         assert!(s.calls.is_empty());
+    }
+
+    #[test]
+    fn new_notifications_and_missed_calls_make_toasts_but_snapshots_and_repeats_do_not() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"notifications_snapshot","notifications":[{"key":"a","app":"Msgs","title":"Old","text":"x","time":1}]}"#)).unwrap();
+        s.apply(&events(r#"{"type":"calls_snapshot","calls":[{"id":"1","kind":"missed","number":"0770","start":5,"duration":0}]}"#)).unwrap();
+        assert!(s.take_toasts().is_empty(), "history is not news");
+
+        s.apply(&events(r#"{"type":"notification_posted","key":"b","app":"Msgs","title":"Sam","text":"hi","time":9}"#)).unwrap();
+        s.apply(&events(r#"{"type":"notification_posted","key":"b","app":"Msgs","title":"Sam","text":"hi","time":9}"#)).unwrap();
+        s.apply(&events(r#"{"type":"notification_posted","key":"c","app":"Mail","title":"","text":"Order sent","time":10}"#)).unwrap();
+        let call = |id: &str, kind: &str, name: &str| format!(r#"{{"id":"{id}","kind":"{kind}","name":"{name}","number":"0771","start":9,"duration":0}}"#);
+        s.apply(&events(&format!(
+            r#"{{"type":"calls_snapshot","calls":[{},{},{},{}]}}"#,
+            call("4", "missed", "Sam"), call("3", "incoming", "Kim"), call("2", "missed", ""), format_args!(r#"{{"id":"1","kind":"missed","number":"0770","start":5,"duration":0}}"#)
+        )))
+        .unwrap();
+        let toasts = s.take_toasts();
+        let texts: Vec<_> = toasts.iter().map(|t| (t.title.as_str(), t.text.as_str())).collect();
+        assert_eq!(texts, [("Msgs: Sam", "hi"), ("Mail", "Order sent"), ("Missed call", "Sam"), ("Missed call", "0771")]);
+        assert!(s.take_toasts().is_empty());
     }
 
     #[test]
