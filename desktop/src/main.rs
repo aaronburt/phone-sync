@@ -5,6 +5,7 @@ mod pairing;
 mod qr;
 mod server;
 mod state;
+mod update;
 
 use slint::{Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use state::State;
@@ -84,6 +85,37 @@ fn main() {
         ui.set_tab(2);
         show_pair(&ui, &key.lock().unwrap());
     }
+
+    // "Check for updates": looks at GitHub, then the same button opens the release page.
+    ui.set_update_status(format!("Version {}", update::show(update::current())).into());
+    let update_url: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    ui.on_update_clicked({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(url) = update_url.lock().unwrap().clone() {
+                update::open(&url);
+                return;
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.set_update_status("Checking...".into());
+            }
+            let (weak, update_url) = (weak.clone(), update_url.clone());
+            std::thread::spawn(move || {
+                let result = update::check();
+                let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                    Ok(update::Check::Newer { version, url }) => {
+                        ui.set_update_status(format!("Version {} is available", update::show(version)).into());
+                        ui.set_update_button("Open download page".into());
+                        *update_url.lock().unwrap() = Some(url);
+                    }
+                    Ok(update::Check::UpToDate) => {
+                        ui.set_update_status(format!("Up to date (version {})", update::show(update::current())).into());
+                    }
+                    Err(e) => ui.set_update_status(format!("Update check failed: {e}").into()),
+                });
+            });
+        }
+    });
 
     // Re-check the connection state and the "x min ago" labels every few seconds.
     let timer = slint::Timer::default();
