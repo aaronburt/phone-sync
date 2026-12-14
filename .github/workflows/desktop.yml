@@ -1,0 +1,80 @@
+name: Desktop
+
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop.yml', '.github/scripts/**']
+  pull_request:
+    paths: ['desktop/**', '.github/workflows/desktop.yml', '.github/scripts/**']
+  workflow_dispatch:
+
+# One run at a time per branch, so two runs can't pick the same version number.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # all tags, to find the last desktop-v* tag
+
+      - id: version
+        run: echo "version=$(.github/scripts/next-version.sh desktop)" >> "$GITHUB_OUTPUT"
+
+      - name: Put the version in Cargo.toml
+        working-directory: desktop
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: sed -i "0,/^version = \".*\"/s//version = \"$VERSION.0\"/" Cargo.toml
+
+      - name: Test
+        working-directory: desktop
+        run: cargo test
+
+      - name: Build
+        working-directory: desktop
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cargo build --release
+          cp target/release/phonesync.exe "../phonesync-desktop-v$VERSION-windows-x64.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: phonesync-desktop-v*.exe
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop
+          path: dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "desktop-v$VERSION" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Desktop $VERSION" \
+            --generate-notes \
+            --latest=false
