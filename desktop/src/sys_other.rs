@@ -27,3 +27,16 @@ pub fn autostart_enabled() -> bool {
 pub fn set_autostart(_on: bool) -> Result<(), String> {
     Err("only on Windows".into())
 }
+
+/// Without Windows there is no clipboard to watch or fill.
+pub fn clipboard_sequence() -> u32 {
+    0
+}
+
+pub fn clipboard_text() -> Option<String> {
+    None
+}
+
+pub fn set_clipboard_text(_text: &str) -> bool {
+    false
+}

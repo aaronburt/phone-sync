@@ -16,6 +16,7 @@ mod update;
 use slint::{Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use state::State;
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -42,6 +43,10 @@ fn main() {
     });
     let key: server::Key = Arc::new(Mutex::new(first_key));
 
+    // Clipboard sharing is off until the user turns it on. `echo` is the text last put on the clipboard for the phone, so it is not sent back.
+    let clipboard_on = Arc::new(AtomicBool::new(config::flag("clipboard", false)));
+    let echo = Arc::new(Mutex::new(String::new()));
+
     // Once a phone has said hello with the key, the PC remembers that it is paired.
     let paired_path = config::file("paired");
     state.lock().unwrap().paired = paired_path.exists();
@@ -50,14 +55,33 @@ fn main() {
     match TcpListener::bind(("0.0.0.0", HTTP_PORT)) {
         Ok(listener) => {
             let (state, weak, key) = (state.clone(), ui.as_weak(), key.clone());
+            let (clipboard_on, echo) = (clipboard_on.clone(), echo.clone());
+            // The phone asks for the PC's clipboard text with the id of the text it has.
+            let source: server::ClipboardSource = {
+                let (state, clipboard_on) = (state.clone(), clipboard_on.clone());
+                Arc::new(move |after| {
+                    let s = state.lock().unwrap();
+                    match &s.pc_clipboard {
+                        Some((id, text)) if clipboard_on.load(Ordering::SeqCst) => (*id, after.filter(|&seen| seen < *id).map(|_| text.clone())),
+                        _ => (0, None),
+                    }
+                })
+            };
             let handler: server::Handler = Arc::new(move |body| {
-                let (first_hello, toasts) = {
+                let (first_hello, toasts, from_phone) = {
                     let mut s = state.lock().unwrap();
                     let was_paired = s.paired;
                     s.apply(body)?;
                     s.paired = s.paired || s.last_hello.is_some();
-                    (s.paired && !was_paired, s.take_toasts())
+                    (s.paired && !was_paired, s.take_toasts(), s.take_phone_clipboard())
                 };
+                // Text the phone sent goes on this PC's clipboard, if the user turned that on.
+                if let Some(text) = from_phone.filter(|_| clipboard_on.load(Ordering::SeqCst)) {
+                    *echo.lock().unwrap() = text.clone();
+                    if sys::set_clipboard_text(&text) && config::flag("toasts", true) {
+                        sys::notify("Clipboard from your phone", "Paste it with Ctrl+V");
+                    }
+                }
                 if first_hello {
                     let _ = std::fs::write(&paired_path, "1");
                 }
@@ -71,7 +95,7 @@ fn main() {
                 let _ = weak.upgrade_in_event_loop(move |ui| refresh(&ui, &state));
                 Ok(())
             });
-            std::thread::spawn(move || server::serve(listener, key, handler));
+            std::thread::spawn(move || server::serve(listener, key, handler, source));
         }
         Err(e) => error = format!("Can't listen on port {HTTP_PORT}: {e}"),
     }
@@ -135,6 +159,42 @@ fn main() {
                     ui.set_error_text(format!("Can't save the setting: {e}").into());
                 }
             }
+        }
+    });
+    // Clipboard: the PC's clipboard goes to the phone when it changes (only read while sharing is on and the phone shares too).
+    ui.set_clipboard(clipboard_on.load(Ordering::SeqCst));
+    ui.on_clipboard_toggled({
+        let (clipboard_on, weak) = (clipboard_on.clone(), ui.as_weak());
+        move |on| {
+            clipboard_on.store(on, Ordering::SeqCst);
+            if let Err(e) = config::set_flag("clipboard", on) {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_error_text(format!("Can't save the setting: {e}").into());
+                }
+            }
+        }
+    });
+    let last_sequence = std::cell::Cell::new(sys::clipboard_sequence());
+    let clipboard_timer = slint::Timer::default();
+    clipboard_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), {
+        let (state, clipboard_on, echo) = (state.clone(), clipboard_on.clone(), echo.clone());
+        move || {
+            let sequence = sys::clipboard_sequence();
+            if sequence == last_sequence.get() {
+                return;
+            }
+            last_sequence.set(sequence);
+            let wanted = clipboard_on.load(Ordering::SeqCst) && {
+                let s = state.lock().unwrap();
+                s.connected() && s.phone_shares_clipboard
+            };
+            let Some(text) = sys::clipboard_text().filter(|_| wanted) else { return };
+            if text.is_empty() || text.len() > state::MAX_CLIPBOARD_BYTES || text == *echo.lock().unwrap() {
+                return;
+            }
+            let mut s = state.lock().unwrap();
+            let id = now_ms().max(s.pc_clipboard.as_ref().map_or(0, |(id, _)| id + 1));
+            s.pc_clipboard = Some((id, text));
         }
     });
     ui.set_port_text(HTTP_PORT.to_string().into());
@@ -232,6 +292,7 @@ fn main() {
 
     refresh(&ui, &state);
     let _shots = shot::start_if_requested(&ui); // CI only: see shot.rs
+    let _timers = (&timer, &clipboard_timer);
     // Started by Windows at sign-in (`--background`), the window stays closed and only the tray icon shows. The first run always shows it, to pair.
     if !(std::env::args().any(|a| a == "--background") && !first_run) {
         ui.show().unwrap();
@@ -325,7 +386,12 @@ fn refresh(ui: &MainWindow, state: &Shared) {
         .filter(|c| call_matches(call_filter, &c.kind))
         .map(|c| {
             let (arrow, color) = call_arrow(&c.kind);
+            let photo = s.photos.get(&c.number);
             CallItem {
+                photo: photo.map(|p| Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&p.rgba, p.side, p.side))).unwrap_or_default(),
+                has_photo: photo.is_some(),
+                initial: c.name.chars().next().map(|ch| ch.to_uppercase().to_string()).unwrap_or_else(|| "#".into()).into(),
+                avatar: if c.name.is_empty() { Color::from_rgb_u8(0x8A, 0x93, 0x9E) } else { app_color(&c.name) },
                 arrow: arrow.into(),
                 color,
                 name: if c.name.is_empty() { "Unknown".into() } else { SharedString::from(c.name.as_str()) },
@@ -340,6 +406,7 @@ fn refresh(ui: &MainWindow, state: &Shared) {
     let missed = s.unseen_missed();
     ui.set_phone_name(if s.phone.is_empty() { "No phone yet".into() } else { SharedString::from(s.phone.as_str()) });
     ui.set_connected(s.connected());
+    ui.set_phone_status(if s.connected() { s.phone_status().into() } else { "".into() });
     ui.set_missed_badge(if missed > 0 { format!("{missed} missed").into() } else { "".into() });
     ui.set_notification_count(if s.notifications.is_empty() { "".into() } else { s.notifications.len().to_string().into() });
     ui.set_show_notifications(!s.hides_notifications);

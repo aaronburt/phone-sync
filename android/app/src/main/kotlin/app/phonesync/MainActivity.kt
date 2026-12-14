@@ -3,44 +3,34 @@ package app.phonesync
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.Typeface
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
-import android.view.WindowInsets
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.widget.Button
 import android.widget.Switch
-import android.content.res.Configuration
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 /** The only screen: what is shared with the PC, the paired PC, updates, and a log of what is being sent. */
 class MainActivity : Activity() {
-    private class Colors(dark: Boolean) {
-        val bg = if (dark) 0xFF1B1D21.toInt() else 0xFFF7F8FA.toInt()
-        val card = if (dark) 0xFF2A2E34.toInt() else 0xFFFFFFFF.toInt()
-        val border = if (dark) 0xFF33383F.toInt() else 0xFFE3E7EB.toInt()
-        val text = if (dark) 0xFFE8EAED.toInt() else 0xFF1B1F24.toInt()
-        val muted = if (dark) 0xFF98A0AA.toInt() else 0xFF59636E.toInt()
-        val accent = if (dark) 0xFF4C9AE6.toInt() else 0xFF0F6CBD.toInt()
-        val accentText = if (dark) 0xFF0B1520.toInt() else 0xFFFFFFFF.toInt()
-        val good = if (dark) 0xFF4CC26B.toInt() else 0xFF1A7F37.toInt()
-        val off = if (dark) 0xFF3F454D.toInt() else 0xFFC4CBD3.toInt()
-    }
-
     private lateinit var c: Colors
     private lateinit var pcStatus: TextView
     private lateinit var pcDetail: TextView
     private lateinit var notificationSwitch: Switch
     private lateinit var callSwitch: Switch
+    private lateinit var contactSwitch: Switch
+    private lateinit var clipboardSwitch: Switch
+    private lateinit var appsSummary: TextView
     private lateinit var logView: TextView
     private lateinit var updateStatus: TextView
     private lateinit var updateButton: Button
@@ -49,7 +39,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        c = Colors(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+        c = colors()
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -64,6 +54,8 @@ class MainActivity : Activity() {
 
         notificationSwitch = Switch(this)
         callSwitch = Switch(this)
+        contactSwitch = Switch(this)
+        clipboardSwitch = Switch(this)
         column.addView(card(
             getString(R.string.card_share),
             switchRow(getString(R.string.share_notifications_title), getString(R.string.share_notifications_help), notificationSwitch) { on ->
@@ -76,6 +68,23 @@ class MainActivity : Activity() {
                 if (on && !callLogAccess()) requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG), 1)
                 SyncService.instance?.resync()
             },
+            switchRow(getString(R.string.share_contacts_title), getString(R.string.share_contacts_help), contactSwitch) { on ->
+                Share.set(this, Share.CONTACTS, on)
+                if (on && !Contacts.granted(this)) requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 2)
+                SyncService.instance?.resync()
+            },
+        ))
+
+        appsSummary = text("", 13f, muted = true)
+        column.addView(card(getString(R.string.card_apps), appsSummary, button(getString(R.string.apps_choose_button)) { AppsActivity.open(this) }))
+
+        column.addView(card(
+            getString(R.string.card_clipboard),
+            switchRow(getString(R.string.share_clipboard_title), getString(R.string.share_clipboard_help), clipboardSwitch) { on ->
+                Share.set(this, Share.CLIPBOARD, on)
+                SyncService.instance?.resync() // the hello tells the PC
+            },
+            button(getString(R.string.clipboard_send_button)) { sendClipboard() },
         ))
 
         updateStatus = text(getString(R.string.version_label, versionName()), 14f)
@@ -90,25 +99,7 @@ class MainActivity : Activity() {
             addView(column)
         }
         scrollView.setOnApplyWindowInsetsListener { _, insets ->
-            val left: Int
-            val top: Int
-            val right: Int
-            val bottom: Int
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val barInsets = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                left = barInsets.left
-                top = barInsets.top
-                right = barInsets.right
-                bottom = barInsets.bottom
-            } else {
-                @Suppress("DEPRECATION")
-                run {
-                    left = insets.systemWindowInsetLeft
-                    top = insets.systemWindowInsetTop
-                    right = insets.systemWindowInsetRight
-                    bottom = insets.systemWindowInsetBottom
-                }
-            }
+            val (left, top, right, bottom) = systemBarInsets(insets)
             column.setPadding(dp(16) + left, dp(24) + top, dp(16) + right, dp(24) + bottom)
             insets
         }
@@ -148,6 +139,10 @@ class MainActivity : Activity() {
         refreshing = true
         notificationSwitch.isChecked = Share.get(this, Share.NOTIFICATIONS) && notificationAccess()
         callSwitch.isChecked = Share.get(this, Share.CALLS) && callLogAccess()
+        contactSwitch.isChecked = Share.get(this, Share.CONTACTS) && Contacts.granted(this)
+        clipboardSwitch.isChecked = Share.get(this, Share.CLIPBOARD)
+        val turnedOff = Apps.blocked(this).size
+        appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else getString(R.string.apps_summary_some, turnedOff)
         refreshing = false
         val pc = PcStore.get(this)
         if (pc == null) {
@@ -182,6 +177,19 @@ class MainActivity : Activity() {
             }
             .setNegativeButton(R.string.cancel_action, null)
             .show()
+    }
+
+    /** Reading the clipboard is only allowed while the app is on screen, which is why this is a button. */
+    private fun sendClipboard() {
+        val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        when {
+            text.isNullOrEmpty() -> Toast.makeText(this, R.string.clipboard_empty, Toast.LENGTH_SHORT).show()
+            !Share.get(this, Share.CLIPBOARD) -> Toast.makeText(this, R.string.clipboard_off, Toast.LENGTH_LONG).show()
+            else -> {
+                Clipboard.send(this, text)
+                Toast.makeText(this, R.string.clipboard_sent, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun versionName(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: ""

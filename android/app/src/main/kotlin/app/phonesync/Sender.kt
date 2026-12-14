@@ -14,6 +14,11 @@ object Sender {
     @Volatile
     private var wasDown = false
 
+    /** Runs something on the sender thread, one thing at a time with the posts. */
+    fun background(job: () -> Unit) {
+        worker.execute(job)
+    }
+
     fun send(context: Context, vararg events: JSONObject) {
         val pc = PcStore.get(context)
         if (pc == null) {
@@ -23,6 +28,13 @@ object Sender {
         val names = events.joinToString(", ") { it.getString("type") }
         val body = JSONObject().put("events", JSONArray(events.toList())).toString().toByteArray(Charsets.UTF_8)
         worker.execute { post(pc, names, body) }
+    }
+
+    /** The PC may have lost the pictures it was sent (it was closed), so they go again with the next events. */
+    private fun forgetPictures() {
+        Icons.forget()
+        Contacts.forget()
+        Clipboard.reset()
     }
 
     private fun post(pc: Pc, names: String, body: ByteArray) {
@@ -45,13 +57,13 @@ object Sender {
                     SyncService.instance?.resync()
                 }
             } else {
-                Icons.forget()
+                forgetPictures()
             }
             val note = if (code == 401) ": the PC refused the key, scan its QR code again" else ""
             SyncLog.add("$names, ${body.size} B -> $code$note")
         } catch (e: Exception) {
             wasDown = true
-            Icons.forget()
+            forgetPictures()
             SyncLog.add("$names, ${body.size} B -> failed: ${e.message}")
         } finally {
             connection?.disconnect()

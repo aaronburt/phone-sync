@@ -1,5 +1,5 @@
-//! The parts that talk to Windows directly: the tray icon and its pop-up notifications, and starting
-//! with Windows. Plain `extern` declarations of the system functions, no crate.
+//! The parts that talk to Windows directly: the tray icon and its pop-up notifications, starting
+//! with Windows, and the clipboard. Plain `extern` declarations of the system functions, no crate.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
@@ -92,6 +92,12 @@ extern "system" {
     fn LoadImageW(instance: Handle, name: *const u16, kind: u32, w: i32, h: i32, flags: u32) -> Handle;
     fn LoadIconW(instance: Handle, name: *const u16) -> Handle;
     fn GetSystemMetrics(index: i32) -> i32;
+    fn OpenClipboard(owner: Handle) -> i32;
+    fn CloseClipboard() -> i32;
+    fn EmptyClipboard() -> i32;
+    fn GetClipboardData(format: u32) -> Handle;
+    fn SetClipboardData(format: u32, data: Handle) -> Handle;
+    fn GetClipboardSequenceNumber() -> u32;
 }
 
 #[link(name = "shell32")]
@@ -102,6 +108,9 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> Handle;
+    fn GlobalAlloc(flags: u32, bytes: usize) -> Handle;
+    fn GlobalLock(mem: Handle) -> *mut c_void;
+    fn GlobalUnlock(mem: Handle) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -326,5 +335,75 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     match status {
         0 | 2 => Ok(()), // 2: not there, so already off
         other => Err(format!("Windows refused (error {other})")),
+    }
+}
+
+const CF_UNICODETEXT: u32 = 13;
+const GMEM_MOVEABLE: u32 = 2;
+
+/// A number that changes whenever anything is put on the clipboard. Reading it does not touch the clipboard's contents.
+pub fn clipboard_sequence() -> u32 {
+    // SAFETY: takes no arguments.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+/// Opens the clipboard, trying again for a moment because another program may have it open.
+fn open_clipboard() -> bool {
+    for _ in 0..10 {
+        // SAFETY: no window owns the clipboard while we read or write it, which is allowed.
+        if unsafe { OpenClipboard(0) } != 0 {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
+/// The text on the clipboard, or None when there is none (or something else, like a picture, is on it).
+pub fn clipboard_text() -> Option<String> {
+    if !open_clipboard() {
+        return None;
+    }
+    // SAFETY: the clipboard is open, so the handle stays valid until it is closed; the text is copied out before that, and it ends with a zero as CF_UNICODETEXT requires.
+    unsafe {
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        let mut text = None;
+        if handle != 0 {
+            let start = GlobalLock(handle).cast::<u16>();
+            if !start.is_null() {
+                let mut length = 0;
+                while *start.add(length) != 0 {
+                    length += 1;
+                }
+                text = Some(String::from_utf16_lossy(std::slice::from_raw_parts(start, length)));
+                GlobalUnlock(handle);
+            }
+        }
+        CloseClipboard();
+        text
+    }
+}
+
+/// Replaces the clipboard's contents with this text. Returns false if Windows would not let us.
+pub fn set_clipboard_text(text: &str) -> bool {
+    let units = wide(text);
+    if !open_clipboard() {
+        return false;
+    }
+    // SAFETY: the memory is made to hold exactly `units`; once SetClipboardData succeeds it belongs to Windows, otherwise it is left to leak (a few KB, only on failure).
+    unsafe {
+        EmptyClipboard();
+        let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
+        let mut done = false;
+        if memory != 0 {
+            let target = GlobalLock(memory).cast::<u16>();
+            if !target.is_null() {
+                std::ptr::copy_nonoverlapping(units.as_ptr(), target, units.len());
+                GlobalUnlock(memory);
+                done = SetClipboardData(CF_UNICODETEXT, memory) != 0;
+            }
+        }
+        CloseClipboard();
+        done
     }
 }

@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 const MAX_NOTIFICATIONS: usize = 500;
 const MAX_CALLS: usize = 50;
 const MAX_ICONS: usize = 300;
+const MAX_PHOTOS: usize = 200;
+/// The longest clipboard text taken from the phone or offered to it, in bytes.
+pub const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
 const MAX_ICON_SIDE: usize = 128;
 /// The phone is shown as disconnected when no `hello` arrived within this time.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(90);
@@ -38,7 +41,7 @@ pub struct Toast {
     pub text: String,
 }
 
-/// An app icon as straight (not premultiplied) RGBA pixels, `side` by `side`.
+/// A picture (an app icon or a contact photo) as straight (not premultiplied) RGBA pixels, `side` by `side`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Icon {
     pub side: u32,
@@ -49,6 +52,8 @@ pub struct Icon {
 pub struct State {
     /// App icons by package name. The phone sends each one once.
     pub icons: HashMap<String, Icon>,
+    /// Contact photos by phone number, exactly as the call log has the number. The phone sends each one once.
+    pub photos: HashMap<String, Icon>,
     pub phone: String,
     pub last_hello: Option<Instant>,
     /// Newest first.
@@ -62,6 +67,16 @@ pub struct State {
     pub paired: bool,
     pub hides_notifications: bool,
     pub hides_calls: bool,
+    /// Battery charge in percent, and whether it is charging, as of the last hello. Older phones send neither.
+    pub battery: Option<(i64, bool)>,
+    /// How the phone is connected: wifi, mobile, ethernet, other or none. Empty when the phone did not say.
+    pub network: String,
+    /// The phone shares its clipboard (its hello says so). An older phone does not.
+    pub phone_shares_clipboard: bool,
+    /// Text the phone sent for this PC's clipboard, until the caller takes it. See [`State::take_phone_clipboard`].
+    phone_clipboard: Option<String>,
+    /// The text the PC wants the phone to have, and when it was copied (ms). The phone asks for it.
+    pub pc_clipboard: Option<(i64, String)>,
     /// New things since the last time the caller took them. See [`State::take_toasts`].
     toasts: Vec<Toast>,
 }
@@ -92,6 +107,9 @@ impl State {
                 let shares = |name: &str| share.and_then(|s| s.get(name)).is_none_or(|v| v.as_bool().unwrap_or(true));
                 self.hides_notifications = !shares("notifications");
                 self.hides_calls = !shares("calls");
+                self.battery = e.get("battery").and_then(Value::as_f64).map(|p| (p as i64, e.get("charging").and_then(Value::as_bool).unwrap_or(false)));
+                self.network = e.str_field("network");
+                self.phone_shares_clipboard = share.and_then(|s| s.get("clipboard")).and_then(Value::as_bool).unwrap_or(false);
             }
             "notifications_snapshot" => {
                 let items = e.get("notifications").and_then(Value::as_array).ok_or("missing notifications")?;
@@ -115,14 +133,30 @@ impl State {
             }
             "app_icon" => {
                 let package = e.str_field("package");
-                let side = e.int_field("size") as usize;
-                let rgba = crate::base64::decode(&e.str_field("rgba")).ok_or("icon is not base64")?;
-                if package.is_empty() || side == 0 || side > MAX_ICON_SIDE || rgba.len() != side * side * 4 {
-                    return Err("bad icon".into());
+                let icon = picture(e)?;
+                if package.is_empty() {
+                    return Err("icon without a package".into());
                 }
                 if self.icons.len() < MAX_ICONS || self.icons.contains_key(&package) {
-                    self.icons.insert(package, Icon { side: side as u32, rgba });
+                    self.icons.insert(package, icon);
                 }
+            }
+            "contact_photo" => {
+                let number = e.str_field("number");
+                let photo = picture(e)?;
+                if number.is_empty() {
+                    return Err("photo without a number".into());
+                }
+                if self.photos.len() < MAX_PHOTOS || self.photos.contains_key(&number) {
+                    self.photos.insert(number, photo);
+                }
+            }
+            "clipboard" => {
+                let text = e.str_field("text");
+                if text.is_empty() || text.len() > MAX_CLIPBOARD_BYTES {
+                    return Err("bad clipboard text".into());
+                }
+                self.phone_clipboard = Some(text);
             }
             "calls_snapshot" => {
                 let items = e.get("calls").and_then(Value::as_array).ok_or("missing calls")?;
@@ -140,6 +174,25 @@ impl State {
             other => return Err(format!("unknown event type {other:?}")),
         }
         Ok(())
+    }
+
+    /// "87% charging, Wi-Fi" for the sidebar, or nothing while the phone has said nothing about itself.
+    pub fn phone_status(&self) -> String {
+        let battery = self.battery.map(|(percent, charging)| format!("{percent}%{}", if charging { " charging" } else { "" }));
+        let network = match self.network.as_str() {
+            "wifi" => Some("Wi-Fi"),
+            "mobile" => Some("Mobile data"),
+            "ethernet" => Some("Ethernet"),
+            "other" => Some("Other network"),
+            "none" => Some("No network"),
+            _ => None,
+        };
+        [battery.as_deref(), network].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
+    /// Clipboard text the phone sent since the last call.
+    pub fn take_phone_clipboard(&mut self) -> Option<String> {
+        self.phone_clipboard.take()
     }
 
     /// The notifications to show since the last call, oldest first.
@@ -163,6 +216,16 @@ impl State {
         self.notifications.sort_by_key(|a| std::cmp::Reverse(a.time_ms));
         self.notifications.truncate(MAX_NOTIFICATIONS);
     }
+}
+
+/// The picture in an `app_icon` or `contact_photo` event: `size` and `rgba` (base64).
+fn picture(e: &Value) -> Result<Icon, String> {
+    let side = e.int_field("size") as usize;
+    let rgba = crate::base64::decode(&e.str_field("rgba")).ok_or("picture is not base64")?;
+    if side == 0 || side > MAX_ICON_SIDE || rgba.len() != side * side * 4 {
+        return Err("bad picture".into());
+    }
+    Ok(Icon { side: side as u32, rgba })
 }
 
 fn notification(v: &Value) -> Notification {
@@ -214,6 +277,19 @@ mod tests {
     }
 
     #[test]
+    fn hello_carries_battery_and_network() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"hello","phone":"P"}"#)).unwrap();
+        assert_eq!(s.phone_status(), "");
+        s.apply(&events(r#"{"type":"hello","phone":"P","battery":87,"charging":true,"network":"wifi"}"#)).unwrap();
+        assert_eq!(s.phone_status(), "87% charging, Wi-Fi");
+        s.apply(&events(r#"{"type":"hello","phone":"P","battery":20,"charging":false,"network":"mobile"}"#)).unwrap();
+        assert_eq!(s.phone_status(), "20%, Mobile data");
+        s.apply(&events(r#"{"type":"hello","phone":"P","network":"none"}"#)).unwrap();
+        assert_eq!(s.phone_status(), "No network");
+    }
+
+    #[test]
     fn icons_are_kept_per_package_and_checked() {
         let mut s = State::default();
         // 1x1 pixel: 4 bytes of RGBA, "AQIDBA==" is 01 02 03 04.
@@ -222,6 +298,26 @@ mod tests {
         assert!(s.apply(&events(r#"{"type":"app_icon","package":"a.b","size":2,"rgba":"AQIDBA=="}"#)).is_err());
         assert!(s.apply(&events(r#"{"type":"app_icon","package":"a.b","size":1,"rgba":"!!!"}"#)).is_err());
         assert!(s.apply(&events(r#"{"type":"app_icon","package":"","size":1,"rgba":"AQIDBA=="}"#)).is_err());
+    }
+
+    #[test]
+    fn contact_photos_are_kept_per_number() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"contact_photo","number":"+44 7700 900123","size":1,"rgba":"AQIDBA=="}"#)).unwrap();
+        assert_eq!(s.photos["+44 7700 900123"].rgba, [1, 2, 3, 4]);
+        assert!(s.apply(&events(r#"{"type":"contact_photo","number":"1","size":3,"rgba":"AQIDBA=="}"#)).is_err());
+    }
+
+    #[test]
+    fn clipboard_from_the_phone_is_handed_over_once() {
+        let mut s = State::default();
+        assert!(!s.phone_shares_clipboard);
+        s.apply(&events(r#"{"type":"hello","phone":"P","share":{"clipboard":true}}"#)).unwrap();
+        assert!(s.phone_shares_clipboard);
+        s.apply(&events(r#"{"type":"clipboard","text":"copied on the phone\nline two"}"#)).unwrap();
+        assert_eq!(s.take_phone_clipboard().as_deref(), Some("copied on the phone\nline two"));
+        assert_eq!(s.take_phone_clipboard(), None);
+        assert!(s.apply(&events(r#"{"type":"clipboard","text":""}"#)).is_err());
     }
 
     #[test]

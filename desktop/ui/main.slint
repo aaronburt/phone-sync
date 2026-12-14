@@ -35,6 +35,10 @@ export struct NotifItem {
 }
 
 export struct CallItem {
+    photo: image,
+    has-photo: bool,
+    initial: string,
+    avatar: color,
     arrow: string,
     color: color,
     name: string,
@@ -190,6 +194,8 @@ export component MainWindow inherits Window {
 
     in property <string> phone-name;
     in property <bool> connected;
+    // Battery and network of the phone, for example "87% charging, Wi-Fi". Empty when not known.
+    in property <string> phone-status;
     in property <string> error-text;
     in property <[NotifItem]> notifications;
     in property <[CallItem]> calls;
@@ -215,6 +221,8 @@ export component MainWindow inherits Window {
     in property <bool> can-autostart;
     in-out property <bool> autostart;
     in-out property <bool> toasts: true;
+    in-out property <bool> clipboard;
+    callback clipboard-toggled(bool);
     callback autostart-toggled(bool);
     callback toasts-toggled(bool);
     callback clear-notifications();
@@ -235,7 +243,7 @@ export component MainWindow inherits Window {
                 spacing: 20px;
 
                 Card {
-                    height: 64px;
+                    height: root.phone-status != "" ? 86px : 64px;
                     VerticalLayout {
                         padding: 14px;
                         spacing: 6px;
@@ -260,6 +268,12 @@ export component MainWindow inherits Window {
                                 font-size: 12px;
                                 color: root.connected ? Theme.good : Theme.text-3;
                             }
+                        }
+                        if root.phone-status != "": Text {
+                            text: root.phone-status;
+                            font-size: 12px;
+                            color: Theme.text-3;
+                            overflow: elide;
                         }
                     }
                 }
@@ -436,12 +450,23 @@ export component MainWindow inherits Window {
                 }
                 ListView {
                     for c in root.calls: Rectangle {
-                        height: 44px;
+                        height: 52px;
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
                             spacing: 8px;
                             Text { text: c.arrow; width: 18px; font-size: 15px; font-weight: 700; color: c.color; vertical-alignment: center; }
+                            // The contact's photo, or their initial on a colour (a number with no name gets a #).
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 16px;
+                                clip: true;
+                                background: c.has-photo ? transparent : c.avatar;
+                                if c.has-photo: Image { source: c.photo; width: 32px; height: 32px; }
+                                if !c.has-photo: Text { text: c.initial; color: #FFFFFF; font-size: 14px; font-weight: 700; }
+                            }
                             Text { text: c.name; font-size: 14px; font-weight: 500; color: c.missed ? Theme.bad : Theme.text; vertical-alignment: center; overflow: elide; wrap: no-wrap; horizontal-stretch: 1; }
                             Text { text: c.number; width: 130px; font-size: 14px; color: Theme.text-3; vertical-alignment: center; overflow: elide; wrap: no-wrap; }
                             Text { text: c.when; width: 100px; font-size: 14px; color: Theme.text-3; vertical-alignment: center; overflow: elide; wrap: no-wrap; }
@@ -508,6 +533,17 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             Text { text: "Show Windows notifications"; font-size: 14px; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
                             Switch { checked <=> root.toasts; toggled => { root.toasts-toggled(self.checked); } }
+                        }
+                        Rectangle { height: 1px; background: Theme.divider; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text { text: "Share the clipboard with the phone"; font-size: 14px; color: Theme.text; }
+                                Text { text: "Text you copy here goes to the phone. Also turn on Share the clipboard in the phone app."; font-size: 12px; color: Theme.text-3; wrap: word-wrap; }
+                            }
+                            Switch { checked <=> root.clipboard; toggled => { root.clipboard-toggled(self.checked); } }
                         }
                     }
                 }
