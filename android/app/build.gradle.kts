@@ -11,8 +11,9 @@ android {
         applicationId = "app.phonesync"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        // CI passes the real numbers (see .github/workflows/android.yml).
+        versionCode = providers.gradleProperty("appVersionCode").map(String::toInt).getOrElse(1)
+        versionName = providers.gradleProperty("appVersionName").getOrElse("0.0-dev")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

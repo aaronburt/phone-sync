@@ -1,0 +1,79 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml', '.github/scripts/**']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml', '.github/scripts/**']
+  workflow_dispatch:
+
+# One run at a time per branch, so two runs can't pick the same version number.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # all tags, to find the last android-v* tag
+
+      - id: version
+        run: echo "version=$(.github/scripts/next-version.sh android)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build the APK
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          major=${VERSION%%.*}
+          minor=${VERSION#*.}
+          gradle -p android assembleDebug \
+            -PappVersionName="$VERSION" \
+            -PappVersionCode="$((major * 1000 + minor))"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "phonesync-android-v$VERSION.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: phonesync-android-v*.apk
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "android-v$VERSION" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Android $VERSION" \
+            --generate-notes \
+            --latest=false

@@ -46,6 +46,23 @@ Phone to PC: `POST /events`, `Content-Length` body, JSON `{"events": [ ... ]}`. 
 
 Discovery: phone broadcasts `PHONESYNC?` to UDP 47820; each PC replies `PHONESYNC! <name> <http port>`.
 
+## Releases
+
+Each app is built and released on its own by GitHub Actions, with its own `Major.Minor` version:
+
+| App | Tag | File |
+| --- | --- | --- |
+| Android | `android-v1.3` | `phonesync-android-v1.3.apk` |
+| Desktop | `desktop-v1.7` | `phonesync-desktop-v1.7-windows-x64.exe` |
+
+- A push to `main` that changes an app (or its workflow) builds that app and publishes a release.
+  Pull requests build and test but publish nothing.
+- **Major** is the number in `android/MAJOR` or `desktop/MAJOR`. Change it by hand for a big change.
+- **Minor** goes up by one on every release of that app, and starts again at 0 when the major changes.
+  Android and desktop count separately.
+- The Android APK is signed with a debug key that is new on every CI run, so Android refuses to update an
+  installed copy: uninstall the old one first. A fixed signing key would fix this.
+
 ## Status
 
 - Desktop: window, server and discovery work; tested on Linux against a fake phone. Not yet run on Windows.
