@@ -38,9 +38,16 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: sed -i "0,/^version = \".*\"/s//version = \"$VERSION.0\"/" Cargo.toml
 
+      # Keeps the compiled dependencies (slint is most of the time) between runs.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      # Tests run in the release profile so the dependencies are built once, not once for
+      # tests and again for the release build.
       - name: Test
         working-directory: desktop
-        run: cargo test
+        run: cargo test --release
 
       - name: Build
         working-directory: desktop
