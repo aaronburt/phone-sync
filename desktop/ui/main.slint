@@ -1,4 +1,25 @@
-import { ListView } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
+
+// Every colour in the app. Each has a light and a dark value; the screens use only these names.
+// The theme follows the Windows light/dark setting.
+global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> bg: dark ? #1B1D21 : #FFFFFF;
+    out property <color> surface: dark ? #23262B : #F7F8FA;
+    out property <color> raised: dark ? #2A2E34 : #FFFFFF;
+    out property <color> hover: dark ? #2A2E34 : #F4F6F8;
+    out property <color> divider: dark ? #2C3036 : #EEF1F4;
+    out property <color> border: dark ? #33383F : #E3E7EB;
+    out property <color> border-strong: dark ? #3F454D : #D5DAE0;
+    out property <color> text: dark ? #E8EAED : #1B1F24;
+    out property <color> text-2: dark ? #C3C8CF : #3D4651;
+    out property <color> text-3: dark ? #98A0AA : #59636E;
+    out property <color> accent-text: dark ? #7DB8F0 : #0F5BA8;
+    out property <color> accent-bg: dark ? #1F3550 : #E8F1FB;
+    out property <color> good: dark ? #4CC26B : #1A7F37;
+    out property <color> bad: dark ? #F0786E : #B42318;
+    out property <color> bad-bg: dark ? #3A2220 : #FDECEA;
+}
 
 export struct NotifItem {
     app: string,
@@ -26,14 +47,14 @@ component NavButton inherits Rectangle {
 
     height: 40px;
     border-radius: 6px;
-    background: root.active ? #E8F1FB : (touch.has-hover ? #EEF1F4 : transparent);
+    background: root.active ? Theme.accent-bg : (touch.has-hover ? Theme.divider : transparent);
 
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
         Text {
             text: root.label;
-            color: root.active ? #0F5BA8 : #3D4651;
+            color: root.active ? Theme.accent-text : Theme.text-2;
             font-size: 14px;
             font-weight: root.active ? 600 : 500;
             vertical-alignment: center;
@@ -41,7 +62,7 @@ component NavButton inherits Rectangle {
         }
         Text {
             text: root.badge;
-            color: #59636E;
+            color: Theme.text-3;
             font-size: 12px;
             vertical-alignment: center;
         }
@@ -52,7 +73,7 @@ component NavButton inherits Rectangle {
 }
 
 component HeaderCell inherits Text {
-    color: #59636E;
+    color: Theme.text-3;
     font-size: 12px;
     font-weight: 600;
     vertical-alignment: center;
@@ -60,7 +81,7 @@ component HeaderCell inherits Text {
 
 export component MainWindow inherits Window {
     title: "PhoneSync";
-    background: #FFFFFF;
+    background: Theme.bg;
     min-width: 760px;
     min-height: 480px;
     preferred-width: 1000px;
@@ -80,16 +101,16 @@ export component MainWindow inherits Window {
         // Sidebar
         Rectangle {
             width: 260px;
-            background: #F7F8FA;
+            background: Theme.surface;
             VerticalLayout {
                 padding: 20px;
                 spacing: 20px;
                 alignment: start;
 
                 Rectangle {
-                    background: #FFFFFF;
+                    background: Theme.raised;
                     border-width: 1px;
-                    border-color: #E3E7EB;
+                    border-color: Theme.border;
                     border-radius: 8px;
                     height: 84px;
                     VerticalLayout {
@@ -99,7 +120,7 @@ export component MainWindow inherits Window {
                             text: root.phone-name;
                             font-size: 15px;
                             font-weight: 600;
-                            color: #1B1F24;
+                            color: Theme.text;
                             overflow: elide;
                         }
                         HorizontalLayout {
@@ -109,18 +130,18 @@ export component MainWindow inherits Window {
                                 height: 8px;
                                 border-radius: 4px;
                                 y: 4px;
-                                background: root.connected ? #1A7F37 : #8A949E;
+                                background: root.connected ? Theme.good : Theme.text-3;
                             }
                             Text {
                                 text: root.connected ? "Connected" : "Not connected";
                                 font-size: 12px;
-                                color: root.connected ? #1A7F37 : #59636E;
+                                color: root.connected ? Theme.good : Theme.text-3;
                             }
                         }
                         Text {
                             text: root.phone-detail;
                             font-size: 12px;
-                            color: #59636E;
+                            color: Theme.text-3;
                             overflow: elide;
                         }
                     }
@@ -145,12 +166,12 @@ export component MainWindow inherits Window {
                 Text {
                     text: "Local network only";
                     font-size: 11px;
-                    color: #59636E;
+                    color: Theme.text-3;
                     horizontal-alignment: left;
                 }
             }
         }
-        Rectangle { width: 1px; background: #E3E7EB; }
+        Rectangle { width: 1px; background: Theme.border; }
 
         // Content
         VerticalLayout {
@@ -158,12 +179,12 @@ export component MainWindow inherits Window {
             spacing: 16px;
 
             if root.error-text != "": Rectangle {
-                background: #FDECEA;
+                background: Theme.bad-bg;
                 border-radius: 6px;
                 height: 36px;
                 Text {
                     text: root.error-text;
-                    color: #B42318;
+                    color: Theme.bad;
                     font-size: 13px;
                     x: 12px;
                     vertical-alignment: center;
@@ -177,23 +198,23 @@ export component MainWindow inherits Window {
                         text: "Notifications";
                         font-size: 22px;
                         font-weight: 600;
-                        color: #1B1F24;
+                        color: Theme.text;
                         horizontal-stretch: 1;
                     }
                     Rectangle {
                         width: 90px;
                         height: 34px;
                         border-width: 1px;
-                        border-color: #D5DAE0;
+                        border-color: Theme.border-strong;
                         border-radius: 6px;
-                        background: clear.has-hover ? #F4F6F8 : #FFFFFF;
-                        Text { text: "Clear all"; font-size: 13px; color: #1B1F24; }
+                        background: clear.has-hover ? Theme.hover : Theme.bg;
+                        Text { text: "Clear all"; font-size: 13px; color: Theme.text; }
                         clear := TouchArea { clicked => { root.clear-notifications(); } }
                     }
                 }
                 if root.notifications.length == 0: Text {
                     text: root.connected ? "No notifications right now." : "Waiting for your phone. Open PhoneSync on it and pick this PC.";
-                    color: #59636E;
+                    color: Theme.text-3;
                     font-size: 14px;
                 }
                 ListView {
@@ -217,29 +238,29 @@ export component MainWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     alignment: start;
-                                    Text { text: n.app; font-size: 12px; font-weight: 600; color: #1B1F24; }
-                                    Text { text: n.when; font-size: 12px; color: #59636E; }
+                                    Text { text: n.app; font-size: 12px; font-weight: 600; color: Theme.text; }
+                                    Text { text: n.when; font-size: 12px; color: Theme.text-3; }
                                 }
-                                Text { text: n.title; font-size: 14px; font-weight: 600; color: #1B1F24; overflow: elide; }
-                                Text { text: n.text; font-size: 14px; color: #3D4651; overflow: elide; }
+                                Text { text: n.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; }
+                                Text { text: n.text; font-size: 14px; color: Theme.text-2; overflow: elide; }
                             }
                         }
-                        Rectangle { y: parent.height - 1px; height: 1px; background: #EEF1F4; }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.divider; }
                     }
                 }
             }
 
             if root.tab == 1: VerticalLayout {
                 spacing: 12px;
-                Text { text: "Call log"; font-size: 22px; font-weight: 600; color: #1B1F24; }
+                Text { text: "Call log"; font-size: 22px; font-weight: 600; color: Theme.text; }
                 if root.calls.length == 0: Text {
                     text: root.connected ? "No calls to show." : "Waiting for your phone.";
-                    color: #59636E;
+                    color: Theme.text-3;
                     font-size: 14px;
                 }
                 Rectangle {
                     height: 32px;
-                    background: #F7F8FA;
+                    background: Theme.surface;
                     HorizontalLayout {
                         padding-left: 12px;
                         HeaderCell { text: "Type"; width: 110px; }
@@ -254,13 +275,13 @@ export component MainWindow inherits Window {
                         height: 44px;
                         HorizontalLayout {
                             padding-left: 12px;
-                            Text { text: c.kind; width: 110px; font-size: 13px; font-weight: 500; color: c.missed ? #B42318 : #1B1F24; vertical-alignment: center; }
-                            Text { text: c.name; width: 190px; font-size: 14px; font-weight: 500; color: #1B1F24; vertical-alignment: center; overflow: elide; }
-                            Text { text: c.number; width: 150px; font-size: 14px; color: #59636E; vertical-alignment: center; }
-                            Text { text: c.when; width: 130px; font-size: 14px; color: #59636E; vertical-alignment: center; }
-                            Text { text: c.duration; font-size: 14px; color: #59636E; vertical-alignment: center; }
+                            Text { text: c.kind; width: 110px; font-size: 13px; font-weight: 500; color: c.missed ? Theme.bad : Theme.text; vertical-alignment: center; }
+                            Text { text: c.name; width: 190px; font-size: 14px; font-weight: 500; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                            Text { text: c.number; width: 150px; font-size: 14px; color: Theme.text-3; vertical-alignment: center; }
+                            Text { text: c.when; width: 130px; font-size: 14px; color: Theme.text-3; vertical-alignment: center; }
+                            Text { text: c.duration; font-size: 14px; color: Theme.text-3; vertical-alignment: center; }
                         }
-                        Rectangle { y: parent.height - 1px; height: 1px; background: #EEF1F4; }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.divider; }
                     }
                 }
             }
