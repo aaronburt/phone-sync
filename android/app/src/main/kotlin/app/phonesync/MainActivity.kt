@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
@@ -22,6 +23,9 @@ class MainActivity : Activity() {
     private lateinit var callLogStatus: TextView
     private lateinit var pcStatus: TextView
     private lateinit var logView: TextView
+    private lateinit var updateStatus: TextView
+    private lateinit var updateButton: Button
+    private var updateUrl: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +54,12 @@ class MainActivity : Activity() {
         column.addView(pcStatus)
         column.addView(button("Find PCs on this network") { findAndPick() })
         column.addView(button("Enter PC address") { enterAddress() })
+
+        column.addView(heading("Updates"))
+        updateStatus = text("Version ${versionName()}", 14f)
+        column.addView(updateStatus)
+        updateButton = button("Check for updates") { checkForUpdate() }
+        column.addView(updateButton)
 
         column.addView(heading("Log"))
         logView = text("", 12f).apply { typeface = Typeface.MONOSPACE }
@@ -126,6 +136,34 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun versionName(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+
+    /** First tap asks GitHub; if there is a newer release, the button then opens its page in the browser. */
+    private fun checkForUpdate() {
+        val url = updateUrl
+        if (url != null) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            return
+        }
+        updateStatus.text = "Checking..."
+        val current = versionName()
+        Thread {
+            val result = runCatching { Update.check(current) }
+            runOnUiThread {
+                result.onSuccess { newer ->
+                    if (newer == null) {
+                        updateStatus.text = "Up to date (version $current)"
+                    } else {
+                        updateStatus.text = "Version ${newer.version} is available"
+                        updateButton.text = "Open download page"
+                        updateUrl = newer.url
+                    }
+                }
+                result.onFailure { updateStatus.text = "Update check failed: ${it.message}" }
+            }
+        }.start()
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
