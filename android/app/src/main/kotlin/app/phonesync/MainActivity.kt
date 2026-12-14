@@ -1,6 +1,7 @@
 package app.phonesync
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipboardManager
@@ -57,9 +58,7 @@ class MainActivity : Activity() {
         column.addView(card(getString(R.string.card_pc), pcStatus, pcDetail))
 
         backgroundStatus = text("", 13f, muted = true)
-        backgroundButton = button(getString(R.string.background_allow_button)) {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        }
+        backgroundButton = button(getString(R.string.background_allow_button)) { allowUnrestrictedBattery() }
         column.addView(card(getString(R.string.card_background), backgroundStatus, backgroundButton))
 
         notificationSwitch = Switch(this)
@@ -142,6 +141,12 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         refresh()
         SyncService.instance?.resync()
+    }
+
+    /** The app is sideloaded, so the Play Store rule that lint cites does not apply. */
+    @SuppressLint("BatteryLife")
+    private fun allowUnrestrictedBattery() {
+        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
     }
 
     private fun notificationAccess(): Boolean =
