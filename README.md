@@ -56,7 +56,7 @@ Each app is built and released on its own by GitHub Actions, with its own `Major
 | App | Tag | File |
 | --- | --- | --- |
 | Android | `android-v1.3` | `phonesync-android-v1.3.apk` |
-| Desktop | `desktop-v1.7` | `phonesync-desktop-v1.7-windows-x64.exe` |
+| Desktop | `desktop-v1.7` | `phonesync-setup-v1.7-windows-x64.exe` (installer) and `phonesync-desktop-v1.7-windows-x64.exe` (the bare program, no install) |
 
 - A push to `main` that changes an app (or its workflow) builds that app and publishes a release.
   Pull requests build and test but publish nothing.
@@ -68,6 +68,20 @@ Each app is built and released on its own by GitHub Actions, with its own `Major
 - Both apps have a **Check for updates** button. It reads the GitHub release list, finds the newest tag for
   its own app, and if that is newer than the running version, the same button opens the release page in the
   browser. Nothing is installed by the app. Desktop fetches with `curl.exe` (built into Windows 10+).
+
+## Windows installer and saved files
+
+- Run `phonesync-setup-vX.Y-windows-x64.exe`. It installs for the current user only (no administrator
+  prompt) into `%LOCALAPPDATA%\Programs\PhoneSync` and adds a Start menu shortcut. It is built with
+  [Inno Setup](https://jrsoftware.org/isinfo.php) from `desktop/installer/phonesync.iss`.
+- To update, run the newer installer over the old one. It closes the running app, replaces the program
+  and leaves your saved files alone, so the phone stays paired.
+- The app saves everything in one folder, `%APPDATA%\PhoneSync` (code: `desktop/src/config.rs`). Today that
+  is a single file, `key` (the pairing key). Neither an upgrade nor an uninstall deletes it; uninstalling
+  asks whether to delete it too, and the answer defaults to no. A silent uninstall always keeps it.
+- Nothing moved: the key was already in that folder, so an existing pairing carries over to the installed
+  version, and the bare `.exe` and the installed copy share the same key.
+- The update check still opens the release page, where the installer is the first file to download.
 
 ## Status
 
