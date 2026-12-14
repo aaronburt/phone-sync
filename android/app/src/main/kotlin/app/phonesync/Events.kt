@@ -1,5 +1,6 @@
 package app.phonesync
 
+import android.app.Notification
 import android.content.Context
 import android.os.Build
 import android.provider.CallLog
@@ -27,6 +28,21 @@ fun notificationJson(context: Context, sbn: StatusBarNotification): JSONObject {
         .put("time", sbn.postTime)
 }
 
+/**
+ * Why a notification is not worth sending to the PC, or null when it should be sent.
+ * Group summaries are the "3 new messages" line Android adds on top of the messages it already
+ * reported. Ongoing ones are things like a playing track or a running service.
+ */
+fun skipReason(context: Context, sbn: StatusBarNotification): String? {
+    val flags = sbn.notification.flags
+    return when {
+        sbn.packageName == context.packageName -> "our own notification"
+        flags and Notification.FLAG_GROUP_SUMMARY != 0 -> "group summary"
+        flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0 -> "ongoing"
+        else -> null
+    }
+}
+
 fun notificationPosted(context: Context, sbn: StatusBarNotification): JSONObject =
     notificationJson(context, sbn).put("type", "notification_posted")
 
@@ -36,7 +52,7 @@ fun notificationRemoved(sbn: StatusBarNotification): JSONObject =
 fun notificationsSnapshot(context: Context, active: Array<StatusBarNotification>): JSONObject {
     val list = JSONArray()
     for (sbn in active) {
-        if (sbn.packageName != context.packageName) list.put(notificationJson(context, sbn))
+        if (skipReason(context, sbn) == null) list.put(notificationJson(context, sbn))
     }
     return JSONObject().put("type", "notifications_snapshot").put("notifications", list)
 }

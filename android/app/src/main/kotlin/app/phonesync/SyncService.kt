@@ -50,12 +50,17 @@ class SyncService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName == packageName) return
+        val reason = skipReason(this, sbn)
+        if (reason != null) {
+            SyncLog.add("skipped ${sbn.packageName}: $reason")
+            return
+        }
         Sender.send(this, notificationPosted(this, sbn))
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (sbn.packageName == packageName) return
+        // Skipped notifications were never sent, so there is nothing to remove on the PC.
+        if (skipReason(this, sbn) != null) return
         Sender.send(this, notificationRemoved(sbn))
     }
 
