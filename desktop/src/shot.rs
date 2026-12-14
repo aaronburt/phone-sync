@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// The tab numbers of the main window, in order, and the names used in file names.
-const TABS: [&str; 3] = ["notifications", "calls", "pair"];
+const TABS: [&str; 4] = ["notifications", "calls", "pair", "settings"];
 
 pub fn start_if_requested(ui: &MainWindow) -> Option<slint::Timer> {
     let folder = PathBuf::from(std::env::var_os("PHONESYNC_SHOTS")?);
