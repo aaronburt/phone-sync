@@ -4,6 +4,7 @@ mod json;
 mod pairing;
 mod qr;
 mod server;
+mod shot;
 mod state;
 mod update;
 
@@ -140,6 +141,7 @@ fn main() {
     });
 
     refresh(&ui, &state);
+    let _shots = shot::start_if_requested(&ui); // CI only: see shot.rs
     ui.run().unwrap();
 }
 
