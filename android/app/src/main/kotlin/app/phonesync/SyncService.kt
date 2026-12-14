@@ -1,5 +1,6 @@
 package app.phonesync
 
+import android.content.ComponentName
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
@@ -12,25 +13,10 @@ import org.json.JSONObject
 
 /**
  * Android starts and keeps this running once the user turns on notification access.
- * It forwards notifications and call log changes to the PC.
+ * It forwards notifications and call log changes to the PC. [KeepAlive] does the regular hello.
  */
 class SyncService : NotificationListenerService() {
     private val handler = Handler(Looper.getMainLooper())
-
-    private val helloTick = object : Runnable {
-        override fun run() {
-            Sender.send(this@SyncService, helloEvent(this@SyncService))
-            handler.postDelayed(this, 30_000)
-        }
-    }
-
-    /** While the clipboard is shared, asks the PC for its clipboard text every few seconds. */
-    private val clipboardTick = object : Runnable {
-        override fun run() {
-            if (Share.get(this@SyncService, Share.CLIPBOARD)) Clipboard.poll(this@SyncService)
-            handler.postDelayed(this, 3_000)
-        }
-    }
 
     private val callsChanged = Runnable { sendCalls() }
 
@@ -49,8 +35,8 @@ class SyncService : NotificationListenerService() {
             SyncLog.add("call log permission missing, not watching calls")
         }
         SyncLog.add("listening for notifications")
-        handler.post(helloTick)
-        handler.post(clipboardTick)
+        // Android starts this service by itself, also after a restart, so this is a way to bring the background service back too.
+        KeepAlive.start(this)
         resync()
     }
 
@@ -59,6 +45,8 @@ class SyncService : NotificationListenerService() {
         handler.removeCallbacksAndMessages(null)
         contentResolver.unregisterContentObserver(callObserver)
         SyncLog.add("stopped listening")
+        // Android drops listeners now and then (for memory, or when the app is swiped away); this asks to be connected again.
+        requestRebind(ComponentName(this, SyncService::class.java))
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
