@@ -50,6 +50,7 @@ object Sender {
             connection.setRequestProperty("Authorization", "Bearer ${pc.key}")
             connection.outputStream.use { it.write(body) }
             val code = connection.responseCode
+            KeepAlive.report(code in 200..299)
             if (code in 200..299) {
                 // Back after a failure: the PC may have been restarted, so send everything again.
                 if (wasDown) {
@@ -63,6 +64,7 @@ object Sender {
             SyncLog.add("$names, ${body.size} B -> $code$note")
         } catch (e: Exception) {
             wasDown = true
+            KeepAlive.report(false)
             forgetPictures()
             SyncLog.add("$names, ${body.size} B -> failed: ${e.message}")
         } finally {

@@ -6,6 +6,8 @@ import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
 import android.net.Uri
 import android.graphics.Typeface
 import android.os.Bundle
@@ -26,6 +28,8 @@ class MainActivity : Activity() {
     private lateinit var c: Colors
     private lateinit var pcStatus: TextView
     private lateinit var pcDetail: TextView
+    private lateinit var backgroundStatus: TextView
+    private lateinit var backgroundButton: Button
     private lateinit var notificationSwitch: Switch
     private lateinit var callSwitch: Switch
     private lateinit var contactSwitch: Switch
@@ -51,6 +55,12 @@ class MainActivity : Activity() {
         pcStatus = text("", 16f, bold = true)
         pcDetail = text("", 13f, muted = true)
         column.addView(card(getString(R.string.card_pc), pcStatus, pcDetail))
+
+        backgroundStatus = text("", 13f, muted = true)
+        backgroundButton = button(getString(R.string.background_allow_button)) {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
+        column.addView(card(getString(R.string.card_background), backgroundStatus, backgroundButton))
 
         notificationSwitch = Switch(this)
         callSwitch = Switch(this)
@@ -105,6 +115,10 @@ class MainActivity : Activity() {
         }
         setContentView(scrollView)
         if (savedInstanceState == null) askToPair(intent)
+        // The notification that shows the background service is running. Without it the service still runs.
+        if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -115,6 +129,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         SyncLog.onChange = { runOnUiThread { logView.text = SyncLog.text() } }
+        KeepAlive.start(this) // the app is on screen, so Android allows it even if the service was stopped
         refresh()
     }
 
@@ -144,6 +159,9 @@ class MainActivity : Activity() {
         val turnedOff = Apps.blocked(this).size
         appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else resources.getQuantityString(R.plurals.apps_summary_some, turnedOff, turnedOff)
         refreshing = false
+        val unrestricted = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        backgroundStatus.setText(if (unrestricted) R.string.background_unrestricted else R.string.background_restricted)
+        backgroundButton.visibility = if (unrestricted) View.GONE else View.VISIBLE
         val pc = PcStore.get(this)
         if (pc == null) {
             pcStatus.setText(R.string.pc_not_paired)
@@ -172,6 +190,7 @@ class MainActivity : Activity() {
             .setPositiveButton(R.string.pair_action) { _, _ ->
                 PcStore.set(this, pc)
                 SyncLog.add("paired with ${pc.host}:${pc.port}")
+                KeepAlive.start(this)
                 refresh()
                 SyncService.instance?.resync()
             }

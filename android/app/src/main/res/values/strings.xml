@@ -27,6 +27,13 @@
     <string name="clipboard_off">Turn on Share the clipboard in PhoneSync first</string>
     <string name="clipboard_sent">Sent to the PC</string>
     <string name="clipboard_empty">Nothing to send: copy some text first</string>
+    <string name="keepalive_channel">Background connection</string>
+    <string name="keepalive_connected">Connected to your PC</string>
+    <string name="keepalive_waiting">Can\'t reach your PC, trying again</string>
+    <string name="card_background">Stay connected</string>
+    <string name="background_unrestricted">Unrestricted battery use is on, so PhoneSync keeps running with the screen off</string>
+    <string name="background_restricted">Android may pause PhoneSync with the screen off. Allow unrestricted battery use to keep it connected</string>
+    <string name="background_allow_button">Allow</string>
     <string name="version_label">Version %1$s</string>
     <string name="update_check_button">Check</string>
     <string name="card_updates">Updates</string>

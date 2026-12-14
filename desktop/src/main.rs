@@ -47,7 +47,7 @@ fn main() {
     let clipboard_on = Arc::new(AtomicBool::new(config::flag("clipboard", false)));
     let echo = Arc::new(Mutex::new(String::new()));
 
-    // Once a phone has said hello with the key, the PC remembers that it is paired.
+    // Once a phone has been heard from with the key, the PC remembers that it is paired.
     let paired_path = config::file("paired");
     state.lock().unwrap().paired = paired_path.exists();
 
@@ -60,7 +60,8 @@ fn main() {
             let source: server::ClipboardSource = {
                 let (state, clipboard_on) = (state.clone(), clipboard_on.clone());
                 Arc::new(move |after| {
-                    let s = state.lock().unwrap();
+                    let mut s = state.lock().unwrap();
+                    s.last_seen = Some(std::time::Instant::now()); // the phone asks every few seconds, so it is there
                     match &s.pc_clipboard {
                         Some((id, text)) if clipboard_on.load(Ordering::SeqCst) => (*id, after.filter(|&seen| seen < *id).map(|_| text.clone())),
                         _ => (0, None),
@@ -72,7 +73,7 @@ fn main() {
                     let mut s = state.lock().unwrap();
                     let was_paired = s.paired;
                     s.apply(body)?;
-                    s.paired = s.paired || s.last_hello.is_some();
+                    s.paired = s.paired || s.last_seen.is_some();
                     (s.paired && !was_paired, s.take_toasts(), s.take_phone_clipboard())
                 };
                 // Text the phone sent goes on this PC's clipboard, if the user turned that on.

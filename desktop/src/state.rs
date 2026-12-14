@@ -11,7 +11,7 @@ const MAX_PHOTOS: usize = 200;
 /// The longest clipboard text taken from the phone or offered to it, in bytes.
 pub const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
 const MAX_ICON_SIDE: usize = 128;
-/// The phone is shown as disconnected when no `hello` arrived within this time.
+/// The phone is shown as disconnected when nothing arrived from it within this time. It says hello every 30 seconds.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,7 +55,7 @@ pub struct State {
     /// Contact photos by phone number, exactly as the call log has the number. The phone sends each one once.
     pub photos: HashMap<String, Icon>,
     pub phone: String,
-    pub last_hello: Option<Instant>,
+    pub last_seen: Option<Instant>,
     /// Newest first.
     pub notifications: Vec<Notification>,
     /// Newest first, as sent by the phone.
@@ -83,7 +83,7 @@ pub struct State {
 
 impl State {
     pub fn connected(&self) -> bool {
-        self.last_hello.is_some_and(|t| t.elapsed() < HELLO_TIMEOUT)
+        self.last_seen.is_some_and(|t| t.elapsed() < HELLO_TIMEOUT)
     }
 
     /// Applies one request body: `{"events": [...]}`. Nothing changes if the
@@ -91,6 +91,8 @@ impl State {
     pub fn apply(&mut self, body: &str) -> Result<(), String> {
         let root = json::parse(body)?;
         let events = root.get("events").and_then(Value::as_array).ok_or("missing \"events\" array")?;
+        // Only the paired phone has the key, so any request that gets this far shows it is there.
+        self.last_seen = Some(Instant::now());
         for e in events {
             self.apply_event(e)?;
         }
@@ -102,7 +104,6 @@ impl State {
         match kind {
             "hello" => {
                 self.phone = e.str_field("phone");
-                self.last_hello = Some(Instant::now());
                 let share = e.get("share");
                 let shares = |name: &str| share.and_then(|s| s.get(name)).is_none_or(|v| v.as_bool().unwrap_or(true));
                 self.hides_notifications = !shares("notifications");
@@ -265,6 +266,13 @@ mod tests {
         s.apply(&events(r#"{"type":"hello","phone":"Pixel 8"}"#)).unwrap();
         assert!(s.connected());
         assert_eq!(s.phone, "Pixel 8");
+    }
+
+    #[test]
+    fn any_event_from_the_phone_counts_as_connected() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"calls_snapshot","calls":[]}"#)).unwrap();
+        assert!(s.connected());
     }
 
     #[test]
