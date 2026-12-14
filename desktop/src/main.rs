@@ -1,5 +1,6 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+mod base64;
 mod json;
 mod pairing;
 mod qr;
@@ -33,12 +34,25 @@ fn main() {
     });
     let key: server::Key = Arc::new(Mutex::new(first_key));
 
+    // Once a phone has said hello with the key, the PC remembers that it is paired.
+    let paired_path = key_path.with_file_name("paired");
+    state.lock().unwrap().paired = paired_path.exists();
+
     // HTTP server: the phone posts events here.
     match TcpListener::bind(("0.0.0.0", HTTP_PORT)) {
         Ok(listener) => {
             let (state, weak, key) = (state.clone(), ui.as_weak(), key.clone());
             let handler: server::Handler = Arc::new(move |body| {
-                state.lock().unwrap().apply(body)?;
+                let first_hello = {
+                    let mut s = state.lock().unwrap();
+                    let was_paired = s.paired;
+                    s.apply(body)?;
+                    s.paired = s.paired || s.last_hello.is_some();
+                    s.paired && !was_paired
+                };
+                if first_hello {
+                    let _ = std::fs::write(&paired_path, "1");
+                }
                 let state = state.clone();
                 let _ = weak.upgrade_in_event_loop(move |ui| refresh(&ui, &state));
                 Ok(())
@@ -59,6 +73,23 @@ fn main() {
         }
     });
 
+    // "Mark all seen": the mark is a time kept in a small file next to the key.
+    let seen_path = key_path.with_file_name("missed_seen");
+    state.lock().unwrap().missed_seen_ms = std::fs::read_to_string(&seen_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+    ui.on_mark_calls_seen({
+        let (state, weak) = (state.clone(), ui.as_weak());
+        move || {
+            let mark = state.lock().unwrap().mark_missed_seen();
+            if let Err(e) = std::fs::write(&seen_path, mark.to_string()) {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_error_text(format!("Can't save which calls you have seen: {e}").into());
+                }
+            }
+            if let Some(ui) = weak.upgrade() {
+                refresh(&ui, &state);
+            }
+        }
+    });
     ui.on_filters_changed({
         let (state, weak) = (state.clone(), ui.as_weak());
         move || {
@@ -79,11 +110,14 @@ fn main() {
         }
     });
     ui.on_new_key({
-        let (key, weak) = (key.clone(), ui.as_weak());
+        let (key, state, weak) = (key.clone(), state.clone(), ui.as_weak());
         move || {
             if let Some(ui) = weak.upgrade() {
                 match pairing::replace(&key_path) {
                     Ok(new_key) => {
+                        // The phone that was paired has the old key, so this PC is not paired any more.
+                        let _ = std::fs::remove_file(key_path.with_file_name("paired"));
+                        state.lock().unwrap().paired = false;
                         show_pair(&ui, &new_key);
                         *key.lock().unwrap() = new_key;
                         ui.set_error_text("".into());
@@ -93,7 +127,7 @@ fn main() {
             }
         }
     });
-    if first_run {
+    if first_run && !state.lock().unwrap().paired {
         ui.set_tab(2);
         show_pair(&ui, &key.lock().unwrap());
     }
@@ -163,8 +197,8 @@ fn show_pair(ui: &MainWindow, key: &str) {
 /// Puts a notification's text on one line. A long email has many lines, and the list rows only have room for one.
 fn one_line(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match flat.char_indices().nth(300) {
-        Some((end, _)) => flat[..end].to_string(),
+    match flat.char_indices().nth(400) {
+        Some((end, _)) => format!("{}…", &flat[..end]),
         None => flat,
     }
 }
@@ -199,6 +233,13 @@ fn refresh(ui: &MainWindow, state: &Shared) {
     }
     let search = ui.get_search_text().to_string().to_lowercase();
 
+    // One picture per app, made once per refresh however many notifications use it.
+    let mut pictures: std::collections::HashMap<&str, Image> = std::collections::HashMap::new();
+    for (package, icon) in &s.icons {
+        let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&icon.rgba, icon.side, icon.side);
+        pictures.insert(package.as_str(), Image::from_rgba8(pixels));
+    }
+
     let notifications: Vec<NotifItem> = s
         .notifications
         .iter()
@@ -209,6 +250,8 @@ fn refresh(ui: &MainWindow, state: &Shared) {
             title: one_line(&n.title).into(),
             text: one_line(&n.text).into(),
             when: ago(now, n.time_ms).into(),
+            icon: pictures.get(n.package.as_str()).cloned().unwrap_or_default(),
+            has_icon: pictures.contains_key(n.package.as_str()),
             initial: n.app.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
             color: app_color(&n.app),
         })
@@ -233,14 +276,18 @@ fn refresh(ui: &MainWindow, state: &Shared) {
         })
         .collect();
 
-    let missed = s.calls.iter().filter(|c| c.kind == "missed").count();
+    let missed = s.unseen_missed();
     ui.set_phone_name(if s.phone.is_empty() { "No phone yet".into() } else { SharedString::from(s.phone.as_str()) });
-    ui.set_phone_detail(format!("Listening on port {HTTP_PORT}").into());
     ui.set_connected(s.connected());
     ui.set_missed_badge(if missed > 0 { format!("{missed} missed").into() } else { "".into() });
     ui.set_notification_count(if s.notifications.is_empty() { "".into() } else { s.notifications.len().to_string().into() });
     ui.set_show_notifications(!s.hides_notifications);
     ui.set_show_calls(!s.hides_calls);
+    ui.set_paired(s.paired);
+    // Pair a phone is only in the sidebar until a phone has paired; after that it is in Settings.
+    if s.paired && ui.get_tab() == 2 {
+        ui.set_tab(3);
+    }
     // A hidden menu must not stay open.
     if (ui.get_tab() == 0 && s.hides_notifications) || (ui.get_tab() == 1 && s.hides_calls) {
         ui.set_tab(if ui.get_tab() == 0 && !s.hides_calls { 1 } else { 2 });
@@ -346,6 +393,6 @@ mod one_line_tests {
     #[test]
     fn joins_lines_and_cuts_long_text() {
         assert_eq!(one_line("Hi\n\nthere \t you"), "Hi there you");
-        assert_eq!(one_line(&"é".repeat(500)).chars().count(), 300);
+        assert_eq!(one_line(&"é".repeat(500)).chars().count(), 401); // 400 and the ellipsis
     }
 }

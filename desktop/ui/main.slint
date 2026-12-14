@@ -1,4 +1,4 @@
-import { ListView, Palette, LineEdit, ComboBox } from "std-widgets.slint";
+import { ListView, ScrollView, Palette, LineEdit, ComboBox } from "std-widgets.slint";
 
 // Every colour in the app. Each has a light and a dark value; the screens use only these names.
 // The theme follows the Windows light/dark setting.
@@ -30,6 +30,8 @@ export struct NotifItem {
     when: string,
     initial: string,
     color: color,
+    icon: image,
+    has-icon: bool,
 }
 
 export struct CallItem {
@@ -128,16 +130,64 @@ component HeaderCell inherits Text {
     vertical-alignment: center;
 }
 
+component PairPanel inherits VerticalLayout {
+    in property <image> qr;
+    in property <string> address;
+    callback new-key();
+    spacing: 14px;
+    alignment: start;
+    Text {
+        text: "Scan this code with your phone's camera and tap the link it offers. PhoneSync opens and asks you to confirm.";
+        wrap: word-wrap;
+        font-size: 14px;
+        color: Theme.text-2;
+    }
+    if root.address != "": Rectangle {
+        width: 328px;
+        height: 328px;
+        border-width: 1px;
+        border-color: Theme.border;
+        Image { source: root.qr; width: 328px; height: 328px; image-rendering: pixelated; }
+    }
+    Text {
+        text: root.address != "" ? "This PC: " + root.address : "Can't find this PC's network address. Connect to Wi-Fi or Ethernet, then open this tab again.";
+        font-size: 13px;
+        color: Theme.text-3;
+    }
+    Text {
+        text: "The code contains the key, so anyone who can see it can pair with this PC. Making a new key disconnects the phone that is paired now.";
+        wrap: word-wrap;
+        font-size: 13px;
+        color: Theme.text-3;
+    }
+    HorizontalLayout {
+        alignment: start;
+        Rectangle {
+            width: 130px;
+            height: 34px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            border-radius: 6px;
+            background: newkey.has-hover ? Theme.hover : Theme.bg;
+            Text { text: "Make a new key"; font-size: 13px; color: Theme.text; }
+            newkey := TouchArea { clicked => { root.new-key(); } }
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "PhoneSync";
     background: Theme.bg;
+    // The size the window opens at is the same on every tab. Without an explicit maximum, Slint
+    // takes one from the open tab's contents, which made the window jump to another width.
     min-width: 820px;
+    max-width: 100000px;
     min-height: 520px;
+    max-height: 100000px;
     preferred-width: 1000px;
     preferred-height: 640px;
 
     in property <string> phone-name;
-    in property <string> phone-detail;
     in property <bool> connected;
     in property <string> error-text;
     in property <[NotifItem]> notifications;
@@ -154,11 +204,15 @@ export component MainWindow inherits Window {
     in property <image> qr;
     in property <string> pair-address;
     in property <string> pc-address;
+    // Once a phone has paired, Pair a phone leaves the sidebar and lives in Settings.
+    in property <bool> paired;
+    in-out property <bool> show-code;
     in property <string> port-text;
     in-out property <int> tab: 0;
     in property <string> update-status;
     in property <string> update-button: "Check for updates";
     callback clear-notifications();
+    callback mark-calls-seen();
     callback filters-changed();
     callback show-pair();
     callback new-key();
@@ -175,7 +229,7 @@ export component MainWindow inherits Window {
                 spacing: 20px;
 
                 Card {
-                    height: 84px;
+                    height: 64px;
                     VerticalLayout {
                         padding: 14px;
                         spacing: 6px;
@@ -201,12 +255,6 @@ export component MainWindow inherits Window {
                                 color: root.connected ? Theme.good : Theme.text-3;
                             }
                         }
-                        Text {
-                            text: root.phone-detail;
-                            font-size: 12px;
-                            color: Theme.text-3;
-                            overflow: elide;
-                        }
                     }
                 }
 
@@ -226,7 +274,7 @@ export component MainWindow inherits Window {
                         active: root.tab == 1;
                         clicked => { root.tab = 1; }
                     }
-                    NavButton {
+                    if !root.paired: NavButton {
                         label: "Pair a phone";
                         icon: @image-url("icons/qr.svg");
                         active: root.tab == 2;
@@ -304,12 +352,10 @@ export component MainWindow inherits Window {
                     color: Theme.text-3;
                     font-size: 14px;
                 }
-                ListView {
-                    for n in root.notifications: Rectangle {
-                        height: 88px;
-                        Card {
-                            y: 0px;
-                            height: 80px;
+                ScrollView {
+                    VerticalLayout {
+                        spacing: 8px;
+                        for n in root.notifications: Card {
                             clip: true;
                             HorizontalLayout {
                                 padding: 12px;
@@ -318,8 +364,10 @@ export component MainWindow inherits Window {
                                     width: 36px;
                                     height: 36px;
                                     border-radius: 8px;
-                                    background: n.color;
-                                    Text { text: n.initial; color: #FFFFFF; font-size: 14px; font-weight: 700; }
+                                    clip: true;
+                                    background: n.has-icon ? transparent : n.color;
+                                    if n.has-icon: Image { source: n.icon; width: 36px; height: 36px; }
+                                    if !n.has-icon: Text { text: n.initial; color: #FFFFFF; font-size: 14px; font-weight: 700; }
                                 }
                                 VerticalLayout {
                                     spacing: 3px;
@@ -331,7 +379,8 @@ export component MainWindow inherits Window {
                                         Text { text: n.when; font-size: 12px; color: Theme.text-3; }
                                     }
                                     Text { text: n.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; wrap: no-wrap; }
-                                    Text { text: n.text; font-size: 14px; color: Theme.text-2; overflow: elide; wrap: no-wrap; }
+                                    // At most four lines; the last one ends in "..." when there is more.
+                                    Text { text: n.text; font-size: 14px; color: Theme.text-2; wrap: word-wrap; overflow: elide; max-height: 68px; }
                                 }
                             }
                         }
@@ -349,6 +398,17 @@ export component MainWindow inherits Window {
                     Chip { label: "Missed"; active: root.call-filter == 1; clicked => { root.call-filter = 1; root.filters-changed(); } }
                     Chip { label: "Incoming"; active: root.call-filter == 2; clicked => { root.call-filter = 2; root.filters-changed(); } }
                     Chip { label: "Outgoing"; active: root.call-filter == 3; clicked => { root.call-filter = 3; root.filters-changed(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.missed-badge != "": Rectangle {
+                        width: 130px;
+                        height: 30px;
+                        border-width: 1px;
+                        border-color: Theme.border-strong;
+                        border-radius: 6px;
+                        background: seen.has-hover ? Theme.hover : Theme.bg;
+                        Text { text: "Mark all seen"; font-size: 13px; color: Theme.text; }
+                        seen := TouchArea { clicked => { root.mark-calls-seen(); } }
+                    }
                 }
                 if root.calls.length == 0: Text {
                     text: root.call-filter != 0 ? "No calls match." : (root.connected ? "No calls to show." : "Waiting for your phone.");
@@ -390,46 +450,11 @@ export component MainWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Text { text: "Pair a phone"; font-size: 22px; font-weight: 600; color: Theme.text; }
-                Text {
-                    text: "Scan this code with your phone's camera and tap the link it offers. PhoneSync opens and asks you to confirm.";
-                    wrap: word-wrap;
-                    font-size: 14px;
-                    color: Theme.text-2;
-                }
-                if root.pair-address != "": Rectangle {
-                    width: 328px;
-                    height: 328px;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    Image { source: root.qr; width: 328px; height: 328px; image-rendering: pixelated; }
-                }
-                Text {
-                    text: root.pair-address != "" ? "This PC: " + root.pair-address : "Can't find this PC's network address. Connect to Wi-Fi or Ethernet, then open this tab again.";
-                    font-size: 13px;
-                    color: Theme.text-3;
-                }
-                Text {
-                    text: "The code contains the key, so anyone who can see it can pair with this PC. Making a new key disconnects the phone that is paired now.";
-                    wrap: word-wrap;
-                    font-size: 13px;
-                    color: Theme.text-3;
-                }
-                HorizontalLayout {
-                    alignment: start;
-                    Rectangle {
-                        width: 130px;
-                        height: 34px;
-                        border-width: 1px;
-                        border-color: Theme.border-strong;
-                        border-radius: 6px;
-                        background: newkey.has-hover ? Theme.hover : Theme.bg;
-                        Text { text: "Make a new key"; font-size: 13px; color: Theme.text; }
-                        newkey := TouchArea { clicked => { root.new-key(); } }
-                    }
-                }
+                PairPanel { qr: root.qr; address: root.pair-address; new-key => { root.new-key(); } }
             }
 
-            if root.tab == 3: VerticalLayout {
+            if root.tab == 3: ScrollView {
+              VerticalLayout {
                 spacing: 16px;
                 alignment: start;
                 Text { text: "Settings"; font-size: 22px; font-weight: 600; color: Theme.text; }
@@ -486,6 +511,29 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+                if root.paired: Card {
+                    max-width: 520px;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 16px;
+                            Text { text: "Pair a phone"; font-size: 14px; font-weight: 600; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                            Rectangle {
+                                width: 150px;
+                                height: 34px;
+                                border-width: 1px;
+                                border-color: Theme.border-strong;
+                                border-radius: 6px;
+                                background: code.has-hover ? Theme.hover : Theme.bg;
+                                Text { text: root.show-code ? "Hide pairing code" : "Show pairing code"; font-size: 13px; color: Theme.text; }
+                                code := TouchArea { clicked => { root.show-code = !root.show-code; if root.show-code { root.show-pair(); } } }
+                            }
+                        }
+                        if root.show-code: PairPanel { qr: root.qr; address: root.pair-address; new-key => { root.new-key(); } }
+                    }
+                }
+            }
             }
         }
     }
