@@ -13,7 +13,8 @@
 
     <!-- v1 sends plain HTTP to a PC on the local network, so cleartext must be allowed. -->
     <application
-        android:label="PhoneSync"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
         android:theme="@android:style/Theme.DeviceDefault.Light"
         android:usesCleartextTraffic="true">
 
@@ -37,7 +38,7 @@
         <service
             android:name=".SyncService"
             android:exported="true"
-            android:label="PhoneSync"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

@@ -7,9 +7,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.view.WindowInsets
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.widget.Button
@@ -53,40 +55,64 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(24), dp(16), dp(24))
         }
-        column.addView(text("PhoneSync", 24f, bold = true))
-        column.addView(text("Sends your notifications and call log to a PC on this network. The pairing key travels over plain HTTP, so use it only on a network you trust.", 13f, muted = true))
+        column.addView(text(getString(R.string.app_name), 24f, bold = true))
+        column.addView(text(getString(R.string.intro_summary), 13f, muted = true))
 
         pcStatus = text("", 16f, bold = true)
         pcDetail = text("", 13f, muted = true)
-        column.addView(card("PC", pcStatus, pcDetail))
+        column.addView(card(getString(R.string.card_pc), pcStatus, pcDetail))
 
         notificationSwitch = Switch(this)
         callSwitch = Switch(this)
         column.addView(card(
-            "Share with your PC",
-            switchRow("Send notifications", "Includes SMS and RCS. Off hides Notifications on the PC", notificationSwitch) { on ->
+            getString(R.string.card_share),
+            switchRow(getString(R.string.share_notifications_title), getString(R.string.share_notifications_help), notificationSwitch) { on ->
                 Share.set(this, Share.NOTIFICATIONS, on)
                 if (on && !notificationAccess()) startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 SyncService.instance?.resync()
             },
-            switchRow("Send call log", "Recent calls only. Off hides Call log on the PC", callSwitch) { on ->
+            switchRow(getString(R.string.share_calls_title), getString(R.string.share_calls_help), callSwitch) { on ->
                 Share.set(this, Share.CALLS, on)
                 if (on && !callLogAccess()) requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG), 1)
                 SyncService.instance?.resync()
             },
         ))
 
-        updateStatus = text("Version ${versionName()}", 14f)
-        updateButton = button("Check") { checkForUpdate() }
-        column.addView(card("Updates", updateStatus, updateButton))
+        updateStatus = text(getString(R.string.version_label, versionName()), 14f)
+        updateButton = button(getString(R.string.update_check_button)) { checkForUpdate() }
+        column.addView(card(getString(R.string.card_updates), updateStatus, updateButton))
 
         logView = text("", 12f, muted = true).apply { typeface = Typeface.MONOSPACE }
-        column.addView(card("Activity", logView))
+        column.addView(card(getString(R.string.card_activity), logView))
 
-        setContentView(ScrollView(this).apply {
+        val scrollView = ScrollView(this).apply {
             setBackgroundColor(c.bg)
             addView(column)
-        })
+        }
+        scrollView.setOnApplyWindowInsetsListener { _, insets ->
+            val left: Int
+            val top: Int
+            val right: Int
+            val bottom: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val barInsets = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                left = barInsets.left
+                top = barInsets.top
+                right = barInsets.right
+                bottom = barInsets.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                run {
+                    left = insets.systemWindowInsetLeft
+                    top = insets.systemWindowInsetTop
+                    right = insets.systemWindowInsetRight
+                    bottom = insets.systemWindowInsetBottom
+                }
+            }
+            column.setPadding(dp(16) + left, dp(24) + top, dp(16) + right, dp(24) + bottom)
+            insets
+        }
+        setContentView(scrollView)
         if (savedInstanceState == null) askToPair(intent)
     }
 
@@ -125,13 +151,13 @@ class MainActivity : Activity() {
         refreshing = false
         val pc = PcStore.get(this)
         if (pc == null) {
-            pcStatus.text = "Not paired"
+            pcStatus.setText(R.string.pc_not_paired)
             pcStatus.setTextColor(c.text)
-            pcDetail.text = "Open Pair a phone in the PC app and scan its code with your camera."
+            pcDetail.setText(R.string.pc_not_paired_detail)
         } else {
-            pcStatus.text = "Paired"
+            pcStatus.setText(R.string.pc_paired)
             pcStatus.setTextColor(c.good)
-            pcDetail.text = "${pc.host}:${pc.port}"
+            pcDetail.text = getString(R.string.pc_address, pc.host, pc.port)
         }
         logView.text = SyncLog.text()
     }
@@ -146,15 +172,15 @@ class MainActivity : Activity() {
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Pair with this PC?")
-            .setMessage("Send your notifications and call log to ${pc.host}?")
-            .setPositiveButton("Pair") { _, _ ->
+            .setTitle(R.string.pair_dialog_title)
+            .setMessage(getString(R.string.pair_dialog_message, pc.host))
+            .setPositiveButton(R.string.pair_action) { _, _ ->
                 PcStore.set(this, pc)
                 SyncLog.add("paired with ${pc.host}:${pc.port}")
                 refresh()
                 SyncService.instance?.resync()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel_action, null)
             .show()
     }
 
@@ -167,21 +193,21 @@ class MainActivity : Activity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             return
         }
-        updateStatus.text = "Checking..."
+        updateStatus.setText(R.string.update_checking)
         val current = versionName()
         Thread {
             val result = runCatching { Update.check(current) }
             runOnUiThread {
                 result.onSuccess { newer ->
                     if (newer == null) {
-                        updateStatus.text = "Up to date (version $current)"
+                        updateStatus.text = getString(R.string.update_up_to_date, current)
                     } else {
-                        updateStatus.text = "Version ${newer.version} is available"
-                        updateButton.text = "Open download page"
+                        updateStatus.text = getString(R.string.update_available, newer.version)
+                        updateButton.setText(R.string.update_open_download)
                         updateUrl = newer.url
                     }
                 }
-                result.onFailure { updateStatus.text = "Update check failed: ${it.message}" }
+                result.onFailure { updateStatus.text = getString(R.string.update_failed, it.message ?: "") }
             }
         }.start()
     }

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhoneSync</string>
+    <string name="intro_summary">Sends your notifications and call log to a PC on this network. The pairing key travels over plain HTTP, so use it only on a network you trust.</string>
+    <string name="card_pc">PC</string>
+    <string name="card_share">Share with your PC</string>
+    <string name="share_notifications_title">Send notifications</string>
+    <string name="share_notifications_help">Includes SMS and RCS. Off hides Notifications on the PC</string>
+    <string name="share_calls_title">Send call log</string>
+    <string name="share_calls_help">Recent calls only. Off hides Call log on the PC</string>
+    <string name="version_label">Version %1$s</string>
+    <string name="update_check_button">Check</string>
+    <string name="card_updates">Updates</string>
+    <string name="card_activity">Activity</string>
+    <string name="pc_not_paired">Not paired</string>
+    <string name="pc_not_paired_detail">Open Pair a phone in the PC app and scan its code with your camera.</string>
+    <string name="pc_paired">Paired</string>
+    <string name="pc_address">%1$s:%2$d</string>
+    <string name="pair_dialog_title">Pair with this PC?</string>
+    <string name="pair_dialog_message">Send your notifications and call log to %1$s?</string>
+    <string name="pair_action">Pair</string>
+    <string name="cancel_action">Cancel</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_up_to_date">Up to date (version %1$s)</string>
+    <string name="update_available">Version %1$s is available</string>
+    <string name="update_open_download">Open download page</string>
+    <string name="update_failed">Update check failed: %1$s</string>
+</resources>
