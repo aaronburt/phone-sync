@@ -8,8 +8,9 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// The tab numbers of the main window, in order, and the names used in file names.
-const TABS: [&str; 4] = ["notifications", "calls", "pair", "settings"];
+/// The pictures, in order. Each is a tab of the main window, and "pairing" is the Settings tab with
+/// the pairing code showing (the fake phone has paired, so Pair a phone lives in Settings).
+const TABS: [&str; 4] = ["notifications", "calls", "settings", "pairing"];
 
 pub fn start_if_requested(ui: &MainWindow) -> Option<slint::Timer> {
     let folder = PathBuf::from(std::env::var_os("PHONESYNC_SHOTS")?);
@@ -37,8 +38,9 @@ pub fn start_if_requested(ui: &MainWindow) -> Option<slint::Timer> {
             return;
         }
         if n % 2 == 0 {
-            ui.set_tab(tab as i32);
-            if TABS[tab] == "pair" {
+            ui.set_tab(if TABS[tab] == "notifications" { 0 } else if TABS[tab] == "calls" { 1 } else { 3 });
+            ui.set_show_code(TABS[tab] == "pairing");
+            if TABS[tab] == "pairing" {
                 ui.invoke_show_pair();
             }
         } else {

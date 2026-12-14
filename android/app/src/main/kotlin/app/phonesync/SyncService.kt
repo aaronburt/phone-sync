@@ -58,6 +58,7 @@ class SyncService : NotificationListenerService() {
             SyncLog.add("skipped ${sbn.packageName}: $reason")
             return
         }
+        sendIcons(listOf(sbn.packageName))
         Sender.send(this, notificationPosted(this, sbn))
     }
 
@@ -77,8 +78,16 @@ class SyncService : NotificationListenerService() {
         }
         // A snapshot with nothing in it clears what the PC still shows from before a switch was turned off.
         val shown = if (Share.get(this, Share.NOTIFICATIONS)) active else emptyArray()
-        Sender.send(this, helloEvent(this), notificationsSnapshot(this, shown))
+        val snapshot = notificationsSnapshot(this, shown)
+        val packages = shown.filter { skipReason(this, it) == null }.map { it.packageName }.toSet()
+        Sender.send(this, helloEvent(this), snapshot)
+        sendIcons(packages)
         sendCalls()
+    }
+
+    /** One request per icon, because together they would be bigger than the PC accepts in one. */
+    private fun sendIcons(packages: Collection<String>) {
+        for (event in Icons.eventsFor(this, packages)) Sender.send(this, event)
     }
 
     private fun sendCalls() {
