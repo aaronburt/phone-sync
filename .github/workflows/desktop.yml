@@ -55,6 +55,43 @@ jobs:
           name: desktop
           path: phonesync-desktop-v*.exe
 
+  # Takes pictures of each tab, light and dark, with a fake phone. They are for reviewing the look of a
+  # change. A failure here does not stop a release.
+  screenshots:
+    needs: build
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop
+          path: dist
+
+      - name: Light theme
+        run: .github/scripts/screenshots.sh dist/phonesync-desktop-v*.exe screenshots light
+
+      - name: Switch Windows to the dark theme
+        shell: pwsh
+        run: reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v AppsUseLightTheme /t REG_DWORD /d 0 /f
+
+      - name: Dark theme
+        run: .github/scripts/screenshots.sh dist/phonesync-desktop-v*.exe screenshots dark
+
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/*.png
+
+      - name: Link the pictures in the run summary
+        env:
+          URL: ${{ steps.upload.outputs.artifact-url }}
+        run: echo "Screenshots of every tab, light and dark - [download]($URL), a zip of PNG files." >> "$GITHUB_STEP_SUMMARY"
+
   release:
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
