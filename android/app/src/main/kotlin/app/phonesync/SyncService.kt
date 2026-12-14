@@ -6,6 +6,8 @@ import android.os.Looper
 import android.provider.CallLog
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Android starts and keeps this running once the user turns on notification access.
@@ -16,7 +18,7 @@ class SyncService : NotificationListenerService() {
 
     private val helloTick = object : Runnable {
         override fun run() {
-            Sender.send(this@SyncService, helloEvent())
+            Sender.send(this@SyncService, helloEvent(this@SyncService))
             handler.postDelayed(this, 30_000)
         }
     }
@@ -50,6 +52,7 @@ class SyncService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (!Share.get(this, Share.NOTIFICATIONS)) return
         val reason = skipReason(this, sbn)
         if (reason != null) {
             SyncLog.add("skipped ${sbn.packageName}: $reason")
@@ -60,6 +63,7 @@ class SyncService : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         // Skipped notifications were never sent, so there is nothing to remove on the PC.
+        if (!Share.get(this, Share.NOTIFICATIONS)) return
         if (skipReason(this, sbn) != null) return
         Sender.send(this, notificationRemoved(sbn))
     }
@@ -71,11 +75,17 @@ class SyncService : NotificationListenerService() {
         } catch (e: SecurityException) {
             emptyArray()
         }
-        Sender.send(this, helloEvent(), notificationsSnapshot(this, active))
+        // A snapshot with nothing in it clears what the PC still shows from before a switch was turned off.
+        val shown = if (Share.get(this, Share.NOTIFICATIONS)) active else emptyArray()
+        Sender.send(this, helloEvent(this), notificationsSnapshot(this, shown))
         sendCalls()
     }
 
     private fun sendCalls() {
+        if (!Share.get(this, Share.CALLS)) {
+            Sender.send(this, JSONObject().put("type", "calls_snapshot").put("calls", JSONArray()))
+            return
+        }
         val calls = callsSnapshot(this)
         if (calls == null) SyncLog.add("call log permission missing, calls not sent") else Sender.send(this, calls)
     }
