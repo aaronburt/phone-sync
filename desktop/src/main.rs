@@ -296,11 +296,6 @@ fn duration(secs: i64) -> String {
     }
 }
 
-fn capitalise(word: &str) -> String {
-    let mut chars = word.chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
-
 /// A steady colour per app name, from a small palette.
 fn app_color(app: &str) -> Color {
     const PALETTE: [(u8, u8, u8); 6] = [
