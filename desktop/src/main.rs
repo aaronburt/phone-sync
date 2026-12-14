@@ -59,6 +59,17 @@ fn main() {
         }
     });
 
+    ui.on_filters_changed({
+        let (state, weak) = (state.clone(), ui.as_weak());
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh(&ui, &state);
+            }
+        }
+    });
+    ui.set_port_text(HTTP_PORT.to_string().into());
+    ui.set_pc_address(pairing::lan_address().map(|a| a.to_string()).unwrap_or_default().into());
+
     ui.on_show_pair({
         let (key, weak) = (key.clone(), ui.as_weak());
         move || {
@@ -177,9 +188,22 @@ fn refresh(ui: &MainWindow, state: &Shared) {
     let s = state.lock().unwrap();
     let now = now_ms();
 
+    // The app list for the filter, and the filters as the user set them.
+    let mut apps: Vec<String> = s.notifications.iter().map(|n| n.app.clone()).collect();
+    apps.sort();
+    apps.dedup();
+    let mut app_filter = ui.get_app_filter().to_string();
+    if app_filter != ALL_APPS && !apps.contains(&app_filter) {
+        app_filter = ALL_APPS.to_string();
+        ui.set_app_filter(ALL_APPS.into());
+    }
+    let search = ui.get_search_text().to_string().to_lowercase();
+
     let notifications: Vec<NotifItem> = s
         .notifications
         .iter()
+        .filter(|n| app_filter == ALL_APPS || n.app == app_filter)
+        .filter(|n| search.is_empty() || [&n.app, &n.title, &n.text].iter().any(|f| f.to_lowercase().contains(&search)))
         .map(|n| NotifItem {
             app: n.app.clone().into(),
             title: one_line(&n.title).into(),
@@ -190,16 +214,22 @@ fn refresh(ui: &MainWindow, state: &Shared) {
         })
         .collect();
 
+    let call_filter = ui.get_call_filter();
     let calls: Vec<CallItem> = s
         .calls
         .iter()
-        .map(|c| CallItem {
-            kind: capitalise(&c.kind).into(),
-            name: if c.name.is_empty() { "Unknown".into() } else { SharedString::from(c.name.as_str()) },
-            number: c.number.clone().into(),
-            when: ago(now, c.start_ms).into(),
-            duration: duration(c.duration_s).into(),
-            missed: c.kind == "missed",
+        .filter(|c| call_matches(call_filter, &c.kind))
+        .map(|c| {
+            let (arrow, color) = call_arrow(&c.kind);
+            CallItem {
+                arrow: arrow.into(),
+                color,
+                name: if c.name.is_empty() { "Unknown".into() } else { SharedString::from(c.name.as_str()) },
+                number: c.number.clone().into(),
+                when: ago(now, c.start_ms).into(),
+                duration: duration(c.duration_s).into(),
+                missed: c.kind == "missed",
+            }
         })
         .collect();
 
@@ -208,8 +238,39 @@ fn refresh(ui: &MainWindow, state: &Shared) {
     ui.set_phone_detail(format!("Listening on port {HTTP_PORT}").into());
     ui.set_connected(s.connected());
     ui.set_missed_badge(if missed > 0 { format!("{missed} missed").into() } else { "".into() });
+    ui.set_notification_count(if s.notifications.is_empty() { "".into() } else { s.notifications.len().to_string().into() });
+    ui.set_show_notifications(!s.hides_notifications);
+    ui.set_show_calls(!s.hides_calls);
+    // A hidden menu must not stay open.
+    if (ui.get_tab() == 0 && s.hides_notifications) || (ui.get_tab() == 1 && s.hides_calls) {
+        ui.set_tab(if ui.get_tab() == 0 && !s.hides_calls { 1 } else { 2 });
+    }
+    let mut names = vec![SharedString::from(ALL_APPS)];
+    names.extend(apps.iter().map(|a| SharedString::from(a.as_str())));
+    ui.set_app_names(ModelRc::new(VecModel::from(names)));
     ui.set_notifications(ModelRc::new(VecModel::from(notifications)));
     ui.set_calls(ModelRc::new(VecModel::from(calls)));
+}
+
+const ALL_APPS: &str = "All apps";
+
+/// Whether a call of this kind shows under the chosen chip: 0 all, 1 missed, 2 incoming, 3 outgoing.
+fn call_matches(filter: i32, kind: &str) -> bool {
+    match filter {
+        1 => kind == "missed",
+        2 => kind == "incoming",
+        3 => kind == "outgoing",
+        _ => true,
+    }
+}
+
+/// The direction arrow of a call and its colour: red for missed or rejected, green incoming, blue outgoing.
+fn call_arrow(kind: &str) -> (&'static str, Color) {
+    match kind {
+        "outgoing" => ("\u{2197}", Color::from_rgb_u8(0x0F, 0x6C, 0xBD)),
+        "incoming" => ("\u{2199}", Color::from_rgb_u8(0x1A, 0x7F, 0x37)),
+        _ => ("\u{2199}", Color::from_rgb_u8(0xB4, 0x23, 0x18)),
+    }
 }
 
 fn now_ms() -> i64 {
@@ -266,6 +327,14 @@ mod tests {
         assert_eq!(ago(100_000 + 3 * 3_600_000, 100_000), "3 h ago");
         assert_eq!(ago(100_000 + 2 * 86_400_000, 100_000), "2 d ago");
         assert_eq!(ago(0, 5_000), "just now");
+    }
+
+    #[test]
+    fn call_filters() {
+        assert!(call_matches(0, "rejected"));
+        assert!(call_matches(1, "missed") && !call_matches(1, "incoming"));
+        assert!(call_matches(2, "incoming") && !call_matches(2, "outgoing"));
+        assert!(call_matches(3, "outgoing") && !call_matches(3, "missed"));
     }
 
     #[test]

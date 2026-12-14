@@ -35,6 +35,9 @@ pub struct State {
     pub notifications: Vec<Notification>,
     /// Newest first, as sent by the phone.
     pub calls: Vec<Call>,
+    /// The phone's share switches. An older phone says nothing, which counts as sharing.
+    pub hides_notifications: bool,
+    pub hides_calls: bool,
 }
 
 impl State {
@@ -59,6 +62,10 @@ impl State {
             "hello" => {
                 self.phone = e.str_field("phone");
                 self.last_hello = Some(Instant::now());
+                let share = e.get("share");
+                let shares = |name: &str| share.and_then(|s| s.get(name)).map_or(true, |v| v.as_bool().unwrap_or(true));
+                self.hides_notifications = !shares("notifications");
+                self.hides_calls = !shares("calls");
             }
             "notifications_snapshot" => {
                 let items = e.get("notifications").and_then(Value::as_array).ok_or("missing notifications")?;
@@ -126,6 +133,15 @@ mod tests {
         s.apply(&events(r#"{"type":"hello","phone":"Pixel 8"}"#)).unwrap();
         assert!(s.connected());
         assert_eq!(s.phone, "Pixel 8");
+    }
+
+    #[test]
+    fn hello_says_what_the_phone_shares() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"hello","phone":"P"}"#)).unwrap();
+        assert!(!s.hides_notifications && !s.hides_calls);
+        s.apply(&events(r#"{"type":"hello","phone":"P","share":{"notifications":true,"calls":false}}"#)).unwrap();
+        assert!(!s.hides_notifications && s.hides_calls);
     }
 
     #[test]
