@@ -1,14 +1,15 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
-mod discovery;
 mod json;
+mod pairing;
+mod qr;
 mod server;
 mod state;
 mod update;
 
-use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use state::State;
-use std::net::{TcpListener, UdpSocket};
+use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -23,27 +24,27 @@ fn main() {
     let ui = MainWindow::new().unwrap();
     let mut error = String::new();
 
+    // The pairing key, made on first run and kept in the user's app data.
+    let key_path = pairing::key_path();
+    let (first_key, first_run) = pairing::load_or_create(&key_path).unwrap_or_else(|e| {
+        error = format!("Can't save the pairing key: {e}");
+        (pairing::new_key().unwrap_or_default(), true)
+    });
+    let key: server::Key = Arc::new(Mutex::new(first_key));
+
     // HTTP server: the phone posts events here.
     match TcpListener::bind(("0.0.0.0", HTTP_PORT)) {
         Ok(listener) => {
-            let (state, weak) = (state.clone(), ui.as_weak());
+            let (state, weak, key) = (state.clone(), ui.as_weak(), key.clone());
             let handler: server::Handler = Arc::new(move |body| {
                 state.lock().unwrap().apply(body)?;
                 let state = state.clone();
                 let _ = weak.upgrade_in_event_loop(move |ui| refresh(&ui, &state));
                 Ok(())
             });
-            std::thread::spawn(move || server::serve(listener, handler));
+            std::thread::spawn(move || server::serve(listener, key, handler));
         }
         Err(e) => error = format!("Can't listen on port {HTTP_PORT}: {e}"),
-    }
-
-    // Discovery: the phone broadcasts to find this PC.
-    match UdpSocket::bind(("0.0.0.0", discovery::DISCOVERY_PORT)) {
-        Ok(socket) => {
-            std::thread::spawn(move || discovery::answer(socket, &pc_name(), HTTP_PORT));
-        }
-        Err(e) => error = format!("Can't listen on discovery port {}: {e}", discovery::DISCOVERY_PORT),
     }
 
     ui.set_error_text(error.into());
@@ -56,6 +57,34 @@ fn main() {
             }
         }
     });
+
+    ui.on_show_pair({
+        let (key, weak) = (key.clone(), ui.as_weak());
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                show_pair(&ui, &key.lock().unwrap());
+            }
+        }
+    });
+    ui.on_new_key({
+        let (key, weak) = (key.clone(), ui.as_weak());
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                match pairing::replace(&key_path) {
+                    Ok(new_key) => {
+                        show_pair(&ui, &new_key);
+                        *key.lock().unwrap() = new_key;
+                        ui.set_error_text("".into());
+                    }
+                    Err(e) => ui.set_error_text(format!("Can't save the new key: {e}").into()),
+                }
+            }
+        }
+    });
+    if first_run {
+        ui.set_tab(2);
+        show_pair(&ui, &key.lock().unwrap());
+    }
 
     // "Check for updates": looks at GitHub, then the same button opens the release page.
     ui.set_update_status(format!("Version {}", update::show(update::current())).into());
@@ -103,8 +132,34 @@ fn main() {
     ui.run().unwrap();
 }
 
-fn pc_name() -> String {
-    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "PC".into())
+/// Fills in the Pair a phone tab: this PC's address and the QR code of the pairing link.
+fn show_pair(ui: &MainWindow, key: &str) {
+    match pairing::lan_address() {
+        Some(address) => {
+            ui.set_pair_address(address.to_string().into());
+            ui.set_qr(qr_image(&pairing::link(address, HTTP_PORT, key)));
+        }
+        None => {
+            ui.set_pair_address("".into());
+            ui.set_qr(Image::default());
+        }
+    }
+}
+
+/// The QR code as a black and white picture with the four-module white border scanners need.
+fn qr_image(text: &str) -> Image {
+    const SCALE: usize = 8;
+    const BORDER: usize = 4;
+    let Some(code) = qr::encode(text) else { return Image::default() };
+    let side = (qr::SIZE + 2 * BORDER) * SCALE;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(side as u32, side as u32);
+    for (i, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i % side / SCALE, i / side / SCALE);
+        let inside = (BORDER..BORDER + qr::SIZE).contains(&x) && (BORDER..BORDER + qr::SIZE).contains(&y);
+        let shade = if inside && code.dark(x - BORDER, y - BORDER) { 0 } else { 255 };
+        *pixel = Rgba8Pixel::new(shade, shade, shade, 255);
+    }
+    Image::from_rgba8(buffer)
 }
 
 fn refresh(ui: &MainWindow, state: &Shared) {

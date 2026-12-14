@@ -3,13 +3,14 @@
 Shows your Android phone's notifications (including SMS and RCS) and call log on a Windows PC,
 read-only, over the local network. No cloud, no accounts, no analytics.
 
-**v1 has no authentication and no encryption.** Anyone on the same network can read what the
-phone sends or post fake events to the PC. Use it only on a network you trust. See the design spec
-for the plan to add a bearer key over HTTPS.
+**Pairing uses a shared key, but there is no encryption.** The PC shows a QR code holding a random key;
+the phone scans it and sends the key with every request, and the PC refuses requests without it. The key
+and the events travel over plain HTTP, so anyone who can watch your network traffic can read both and can
+post fake events. Use it only on a network you trust. HTTPS is planned next (see the design spec).
 
 ## Layout
 
-- `desktop/`: Rust + Slint app. Std-only HTTP server, UDP discovery, small JSON reader.
+- `desktop/`: Rust + Slint app. Std-only HTTP server, own QR code encoder, small JSON reader.
 - `android/`: Kotlin app using only the Android SDK. One debug screen that lists permissions and logs every send.
 
 ## Run the desktop app
@@ -19,8 +20,8 @@ cd desktop
 cargo run --release
 ```
 
-It listens on TCP 47821 (events) and UDP 47820 (discovery). On Windows, allow it through the
-firewall on Private networks when asked. `cargo test` runs the unit tests (JSON, state, server, discovery).
+It listens on TCP 47821. On Windows, allow it through the
+firewall on Private networks when asked. `cargo test` runs the unit tests (JSON, state, server, pairing, QR code).
 
 ## Build the Android app
 
@@ -30,11 +31,13 @@ Install the APK, then in the app:
 1. Open notification access settings and turn PhoneSync on. On Android 13+ a sideloaded app
    may need "Allow restricted settings" first (app info page, top-right menu).
 2. Tap Allow call log.
-3. Tap Find PCs and pick your PC, or enter its address.
+3. Pair: on the PC, open **Pair a phone** (it opens by itself on first run), scan the code with the phone's
+   camera, tap the link it offers, and tap Pair. The key is saved in `%APPDATA%\PhoneSync\key` on the PC.
+   **Make a new key** there disconnects the paired phone.
 
 ## Wire format
 
-Phone to PC: `POST /events`, `Content-Length` body, JSON `{"events": [ ... ]}`. PC replies 204 (ok) or 400.
+Phone to PC: `POST /events` with `Authorization: Bearer <key>`, `Content-Length` body, JSON `{"events": [ ... ]}`. PC replies 204 (ok), 400 (unreadable) or 401 (missing or wrong key).
 
 | type | fields |
 | --- | --- |
@@ -44,7 +47,7 @@ Phone to PC: `POST /events`, `Content-Length` body, JSON `{"events": [ ... ]}`. 
 | `notification_removed` | `key` |
 | `calls_snapshot` | `calls`: list of `{id, kind, name, number, start, duration}`; `kind` is incoming, outgoing, missed or rejected; `start` in ms, `duration` in seconds |
 
-Discovery: phone broadcasts `PHONESYNC?` to UDP 47820; each PC replies `PHONESYNC! <name> <http port>`.
+Pairing link in the QR code: `phonesync://pair?h=<IPv4 address>:<port>&k=<32 hex characters>`.
 
 ## Releases
 
@@ -68,6 +71,6 @@ Each app is built and released on its own by GitHub Actions, with its own `Major
 
 ## Status
 
-- Desktop: window, server and discovery work; tested on Linux against a fake phone. Not yet run on Windows.
+- Desktop: window, server and pairing work; tested on Linux against a fake phone. Not yet run on Windows.
   There is no tray icon or toast yet.
 - Android: written but **not yet compiled or run**. It needs a first build on a machine with the Android SDK.

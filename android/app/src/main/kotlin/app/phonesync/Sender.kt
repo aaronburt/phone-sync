@@ -14,7 +14,7 @@ object Sender {
     fun send(context: Context, vararg events: JSONObject) {
         val pc = PcStore.get(context)
         if (pc == null) {
-            SyncLog.add("no PC chosen, nothing sent")
+            SyncLog.add("not paired with a PC, nothing sent")
             return
         }
         val names = events.joinToString(", ") { it.getString("type") }
@@ -32,8 +32,11 @@ object Sender {
             connection.readTimeout = 3000
             connection.setFixedLengthStreamingMode(body.size)
             connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Authorization", "Bearer ${pc.key}")
             connection.outputStream.use { it.write(body) }
-            SyncLog.add("$names, ${body.size} B -> ${connection.responseCode}")
+            val code = connection.responseCode
+            val note = if (code == 401) ": the PC refused the key, scan its QR code again" else ""
+            SyncLog.add("$names, ${body.size} B -> $code$note")
         } catch (e: Exception) {
             SyncLog.add("$names, ${body.size} B -> failed: ${e.message}")
         } finally {
