@@ -73,8 +73,12 @@ export component MainWindow inherits Window {
     in property <[NotifItem]> notifications;
     in property <[CallItem]> calls;
     in property <string> missed-badge;
+    in property <image> qr;
+    in property <string> pair-address;
     in-out property <int> tab: 0;
     callback clear-notifications();
+    callback show-pair();
+    callback new-key();
 
     HorizontalLayout {
         // Sidebar
@@ -140,6 +144,11 @@ export component MainWindow inherits Window {
                         active: root.tab == 1;
                         clicked => { root.tab = 1; }
                     }
+                    NavButton {
+                        label: "Pair a phone";
+                        active: root.tab == 2;
+                        clicked => { root.tab = 2; root.show-pair(); }
+                    }
                 }
 
                 Text {
@@ -192,7 +201,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 if root.notifications.length == 0: Text {
-                    text: root.connected ? "No notifications right now." : "Waiting for your phone. Open PhoneSync on it and pick this PC.";
+                    text: root.connected ? "No notifications right now." : "Waiting for your phone. Open Pair a phone and scan the code with your phone's camera.";
                     color: #59636E;
                     font-size: 14px;
                 }
@@ -225,6 +234,49 @@ export component MainWindow inherits Window {
                             }
                         }
                         Rectangle { y: parent.height - 1px; height: 1px; background: #EEF1F4; }
+                    }
+                }
+            }
+
+            if root.tab == 2: VerticalLayout {
+                spacing: 14px;
+                alignment: start;
+                Text { text: "Pair a phone"; font-size: 22px; font-weight: 600; color: #1B1F24; }
+                Text {
+                    text: "Scan this code with your phone's camera and tap the link it offers. PhoneSync opens and asks you to confirm.";
+                    wrap: word-wrap;
+                    font-size: 14px;
+                    color: #3D4651;
+                }
+                if root.pair-address != "": Rectangle {
+                    width: 328px;
+                    height: 328px;
+                    border-width: 1px;
+                    border-color: #E3E7EB;
+                    Image { source: root.qr; width: 328px; height: 328px; image-rendering: pixelated; }
+                }
+                Text {
+                    text: root.pair-address != "" ? "This PC: " + root.pair-address : "Can't find this PC's network address. Connect to Wi-Fi or Ethernet, then open this tab again.";
+                    font-size: 13px;
+                    color: #59636E;
+                }
+                Text {
+                    text: "The code contains the key, so anyone who can see it can pair with this PC. Making a new key disconnects the phone that is paired now.";
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    color: #59636E;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 130px;
+                        height: 34px;
+                        border-width: 1px;
+                        border-color: #D5DAE0;
+                        border-radius: 6px;
+                        background: newkey.has-hover ? #F4F6F8 : #FFFFFF;
+                        Text { text: "Make a new key"; font-size: 13px; color: #1B1F24; }
+                        newkey := TouchArea { clicked => { root.new-key(); } }
                     }
                 }
             }

@@ -8,10 +8,8 @@ import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
 import android.view.View
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -31,7 +29,7 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         column.addView(text("PhoneSync", 22f, bold = true))
-        column.addView(text("Sends your notifications and call log to a PC on this network. Plain HTTP, no login: use it only on a network you trust.", 13f))
+        column.addView(text("Sends your notifications and call log to a PC on this network. The pairing key is sent over plain HTTP, so use it only on a network you trust.", 13f))
 
         column.addView(heading("Permissions"))
         notificationStatus = text("", 14f)
@@ -48,14 +46,19 @@ class MainActivity : Activity() {
         column.addView(heading("PC"))
         pcStatus = text("", 14f)
         column.addView(pcStatus)
-        column.addView(button("Find PCs on this network") { findAndPick() })
-        column.addView(button("Enter PC address") { enterAddress() })
+        column.addView(text("To pair, open Pair a phone in the PC app and scan its code with your camera.", 13f))
 
         column.addView(heading("Log"))
         logView = text("", 12f).apply { typeface = Typeface.MONOSPACE }
         column.addView(logView)
 
         setContentView(ScrollView(this).apply { addView(column) })
+        if (savedInstanceState == null) askToPair(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        askToPair(intent)
     }
 
     override fun onResume() {
@@ -81,48 +84,27 @@ class MainActivity : Activity() {
         val callLogAllowed = checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
         callLogStatus.text = "Call log: " + if (callLogAllowed) "allowed" else "NOT allowed"
         val pc = PcStore.get(this)
-        pcStatus.text = if (pc == null) "No PC chosen" else "Sending to ${pc.name} (${pc.host}:${pc.port})"
+        pcStatus.text = if (pc == null) "Not paired with a PC" else "Paired with ${pc.host}:${pc.port}"
         logView.text = SyncLog.text()
     }
 
-    private fun choose(pc: Pc) {
-        PcStore.set(this, pc)
-        SyncLog.add("chose PC ${pc.name} ${pc.host}:${pc.port}")
-        refresh()
-        SyncService.instance?.resync()
-    }
-
-    private fun findAndPick() {
-        SyncLog.add("looking for PCs...")
-        Thread {
-            val pcs = findPcs()
-            runOnUiThread {
-                if (pcs.isEmpty()) {
-                    SyncLog.add("no PCs answered. Check both are on the same Wi-Fi, or enter the address.")
-                } else {
-                    AlertDialog.Builder(this)
-                        .setTitle("Send to which PC?")
-                        .setItems(pcs.map { "${it.name} (${it.host})" }.toTypedArray()) { _, i -> choose(pcs[i]) }
-                        .show()
-                }
-            }
-        }.start()
-    }
-
-    private fun enterAddress() {
-        val input = EditText(this).apply {
-            hint = "192.168.1.20"
-            inputType = InputType.TYPE_CLASS_TEXT
+    /** Handles the link from the PC's QR code. It asks first, because any app or web page can open such a link. */
+    private fun askToPair(intent: Intent?) {
+        val link = intent?.data?.toString() ?: return
+        intent.data = null
+        val pc = parsePairingLink(link)
+        if (pc == null) {
+            SyncLog.add("ignored a link that is not a PhoneSync pairing link")
+            return
         }
         AlertDialog.Builder(this)
-            .setTitle("PC address")
-            .setMessage("IP address, and optionally :port (default $DEFAULT_HTTP_PORT)")
-            .setView(input)
-            .setPositiveButton("Use") { _, _ ->
-                val parts = input.text.toString().trim().split(":")
-                val host = parts[0]
-                val port = parts.getOrNull(1)?.toIntOrNull() ?: DEFAULT_HTTP_PORT
-                if (host.isNotEmpty()) choose(Pc(host, host, port))
+            .setTitle("Pair with this PC?")
+            .setMessage("Send your notifications and call log to ${pc.host}?")
+            .setPositiveButton("Pair") { _, _ ->
+                PcStore.set(this, pc)
+                SyncLog.add("paired with ${pc.host}:${pc.port}")
+                refresh()
+                SyncService.instance?.resync()
             }
             .setNegativeButton("Cancel", null)
             .show()

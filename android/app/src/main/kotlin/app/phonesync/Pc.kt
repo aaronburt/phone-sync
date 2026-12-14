@@ -1,63 +1,45 @@
 package app.phonesync
 
 import android.content.Context
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetAddress
 
-const val DISCOVERY_PORT = 47820
-const val DEFAULT_HTTP_PORT = 47821
+/** The PC this phone is paired with, and the key that proves it. */
+data class Pc(val host: String, val port: Int, val key: String)
 
-data class Pc(val name: String, val host: String, val port: Int)
-
-/** The PC the user picked. Kept in the app's private preferences. */
+/** Kept in the app's private preferences. */
 object PcStore {
     private fun prefs(context: Context) = context.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
 
     fun get(context: Context): Pc? {
         val p = prefs(context)
         val host = p.getString("host", null) ?: return null
-        return Pc(p.getString("name", host) ?: host, host, p.getInt("port", DEFAULT_HTTP_PORT))
+        val key = p.getString("key", null) ?: return null
+        return Pc(host, p.getInt("port", 0), key)
     }
 
     fun set(context: Context, pc: Pc) {
-        prefs(context).edit().putString("name", pc.name).putString("host", pc.host).putInt("port", pc.port).apply()
+        prefs(context).edit().putString("host", pc.host).putInt("port", pc.port).putString("key", pc.key).apply()
     }
 }
 
+private val ADDRESS = Regex("""\d{1,3}(\.\d{1,3}){3}""")
+private val KEY = Regex("[0-9a-f]{32}")
+
 /**
- * Broadcasts `PHONESYNC?` and collects the `PHONESYNC! <name> <port>` replies for two seconds.
- * Blocks, so call it from a background thread.
+ * Reads the link in the PC's QR code, `phonesync://pair?h=<IPv4 address>:<port>&k=<32 hex characters>`.
+ * Returns null for anything else.
  */
-fun findPcs(): List<Pc> {
-    val found = LinkedHashMap<String, Pc>()
-    try {
-        DatagramSocket().use { socket ->
-            socket.broadcast = true
-            val probe = "PHONESYNC?".toByteArray()
-            socket.send(DatagramPacket(probe, probe.size, InetAddress.getByName("255.255.255.255"), DISCOVERY_PORT))
-            val deadline = System.currentTimeMillis() + 2000
-            val buffer = ByteArray(128)
-            while (true) {
-                val left = deadline - System.currentTimeMillis()
-                if (left <= 0) break
-                socket.soTimeout = left.toInt()
-                val packet = DatagramPacket(buffer, buffer.size)
-                try {
-                    socket.receive(packet)
-                } catch (e: java.net.SocketTimeoutException) {
-                    break
-                }
-                val parts = String(packet.data, 0, packet.length).split(" ")
-                if (parts.size == 3 && parts[0] == "PHONESYNC!") {
-                    val port = parts[2].toIntOrNull() ?: continue
-                    val host = packet.address.hostAddress ?: continue
-                    found[host] = Pc(parts[1], host, port)
-                }
-            }
-        }
-    } catch (e: Exception) {
-        SyncLog.add("find PCs failed: ${e.message}")
-    }
-    return found.values.toList()
+fun parsePairingLink(link: String): Pc? {
+    val prefix = "phonesync://pair?"
+    if (!link.startsWith(prefix)) return null
+    val params = link.removePrefix(prefix).split("&").mapNotNull {
+        val pair = it.split("=", limit = 2)
+        if (pair.size == 2) pair[0] to pair[1] else null
+    }.toMap()
+    val address = params["h"]?.split(":") ?: return null
+    if (address.size != 2) return null
+    val host = address[0]
+    val port = address[1].toIntOrNull() ?: return null
+    val key = params["k"] ?: return null
+    if (!ADDRESS.matches(host) || port !in 1..65535 || !KEY.matches(key)) return null
+    return Pc(host, port, key)
 }
