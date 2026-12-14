@@ -74,7 +74,10 @@ export component MainWindow inherits Window {
     in property <[CallItem]> calls;
     in property <string> missed-badge;
     in-out property <int> tab: 0;
+    in property <string> update-status;
+    in property <string> update-button: "Check for updates";
     callback clear-notifications();
+    callback update-clicked();
 
     HorizontalLayout {
         // Sidebar
@@ -147,6 +150,25 @@ export component MainWindow inherits Window {
                     font-size: 11px;
                     color: #59636E;
                     horizontal-alignment: left;
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: root.update-status;
+                        font-size: 12px;
+                        color: #59636E;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: 34px;
+                        border-width: 1px;
+                        border-color: #D5DAE0;
+                        border-radius: 6px;
+                        background: update.has-hover ? #F4F6F8 : #FFFFFF;
+                        Text { text: root.update-button; font-size: 13px; color: #1B1F24; }
+                        update := TouchArea { clicked => { root.update-clicked(); } }
+                    }
                 }
             }
         }

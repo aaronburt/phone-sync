@@ -62,6 +62,9 @@ Each app is built and released on its own by GitHub Actions, with its own `Major
   Android and desktop count separately.
 - The Android APK is signed with a debug key that is new on every CI run, so Android refuses to update an
   installed copy: uninstall the old one first. A fixed signing key would fix this.
+- Both apps have a **Check for updates** button. It reads the GitHub release list, finds the newest tag for
+  its own app, and if that is newer than the running version, the same button opens the release page in the
+  browser. Nothing is installed by the app. Desktop fetches with `curl.exe` (built into Windows 10+).
 
 ## Status
 
