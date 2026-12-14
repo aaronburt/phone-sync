@@ -72,20 +72,23 @@ jobs:
           path: dist
 
       - name: Light theme
-        run: .github/scripts/screenshots.sh dist/phonesync-desktop-v*.exe screenshots light
+        run: .github/scripts/screenshots.sh dist/phonesync-desktop-v*.exe ci-screenshots light
 
       - name: Switch Windows to the dark theme
         shell: pwsh
         run: reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v AppsUseLightTheme /t REG_DWORD /d 0 /f
 
       - name: Dark theme
-        run: .github/scripts/screenshots.sh dist/phonesync-desktop-v*.exe screenshots dark
+        run: .github/scripts/screenshots.sh dist/phonesync-desktop-v*.exe ci-screenshots dark
+
+      - name: Check that the dark pictures really are dark
+        run: if cmp -s ci-screenshots/light-calls.png ci-screenshots/dark-calls.png; then echo "light and dark pictures are identical" >&2; exit 1; fi
 
       - id: upload
         uses: actions/upload-artifact@v4
         with:
           name: screenshots
-          path: screenshots/*.png
+          path: ci-screenshots/*.png
 
       - name: Link the pictures in the run summary
         env:
