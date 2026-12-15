@@ -10,7 +10,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.net.Uri
-import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -20,24 +19,21 @@ import android.widget.Button
 import android.widget.Switch
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-/** The only screen: what is shared with the PC, the paired PC, updates, and a log of what is being sent. */
+/** The main screen: whether the PC is reachable, what is shared with it, and updates. The log is on its own screen. */
 class MainActivity : Activity() {
-    private lateinit var c: Colors
+    private lateinit var ui: Ui
     private lateinit var pcStatus: TextView
     private lateinit var pcDetail: TextView
-    private lateinit var backgroundStatus: TextView
-    private lateinit var backgroundButton: Button
+    private lateinit var batteryStrip: View
     private lateinit var pauseSwitch: Switch
     private lateinit var notificationSwitch: Switch
     private lateinit var callSwitch: Switch
     private lateinit var contactSwitch: Switch
     private lateinit var clipboardSwitch: Switch
     private lateinit var appsSummary: TextView
-    private lateinit var logView: TextView
     private lateinit var updateStatus: TextView
     private lateinit var updateButton: Button
     private var updateUrl: String? = null
@@ -45,81 +41,92 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        c = colors()
+        ui = Ui(this)
+        val c = ui.c
+        val column = LinearLayout(this)
+        column.addView(ui.heading(getString(R.string.app_name)))
 
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(24), dp(16), dp(24))
+        // Status: is the PC there, and the pause switch over everything.
+        pcStatus = ui.text("", 18f, medium = true).apply { compoundDrawablePadding = ui.dp(8) }
+        pcDetail = ui.text("", 13f, muted = true).apply { setPadding(0, ui.dp(2), 0, 0) }
+        val badge = ui.icon(R.drawable.ic_pc, c.accent).apply {
+            setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(c.accentSoft)
+            }
         }
-        column.addView(text(getString(R.string.app_name), 24f, bold = true))
-        column.addView(text(getString(R.string.intro_summary), 13f, muted = true))
+        val statusLine = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(16), ui.dp(18), ui.dp(16), ui.dp(16))
+            addView(badge, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)).apply { marginEnd = ui.dp(14) })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(pcStatus)
+                addView(pcDetail)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        pauseSwitch = toggle { on -> Share.setPaused(this, on) }
+        column.addView(ui.card(statusLine, ui.switchRow(R.drawable.ic_pause, getString(R.string.pause_title), getString(R.string.pause_help), pauseSwitch)))
 
-        pcStatus = text("", 16f, bold = true)
-        pcDetail = text("", 13f, muted = true)
-        column.addView(card(getString(R.string.card_pc), pcStatus, pcDetail))
+        // Only there while Android may stop the app with the screen off.
+        batteryStrip = ui.card(
+            ui.row(null, getString(R.string.background_restricted), null, ui.text(getString(R.string.background_allow_button), 15f, medium = true).apply { setTextColor(c.warn) }) {
+                allowUnrestrictedBattery()
+            },
+            fill = c.warnSoft,
+            border = false,
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) }
+        }
+        column.addView(batteryStrip)
 
-        pauseSwitch = Switch(this)
-        column.addView(card(
-            getString(R.string.card_pause),
-            switchRow(getString(R.string.pause_title), getString(R.string.pause_help), pauseSwitch) { on -> Share.setPaused(this, on) },
+        notificationSwitch = toggle { on ->
+            Share.set(this, Share.NOTIFICATIONS, on)
+            if (on && !notificationAccess()) startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            SyncService.instance?.resync()
+        }
+        callSwitch = toggle { on ->
+            Share.set(this, Share.CALLS, on)
+            if (on && !callLogAccess()) requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG), 1)
+            SyncService.instance?.resync()
+        }
+        contactSwitch = toggle { on ->
+            Share.set(this, Share.CONTACTS, on)
+            if (on && !Contacts.granted(this)) requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 2)
+            SyncService.instance?.resync()
+        }
+        clipboardSwitch = toggle { on ->
+            Share.set(this, Share.CLIPBOARD, on)
+            SyncService.instance?.resync() // the hello tells the PC
+        }
+        val appsRow = ui.row(R.drawable.ic_apps, getString(R.string.apps_title), "", ui.chevron()) { AppsActivity.open(this) }
+        appsSummary = ui.help(appsRow)
+        column.addView(ui.label(getString(R.string.section_share)))
+        column.addView(ui.card(
+            ui.switchRow(R.drawable.ic_bell, getString(R.string.share_notifications_title), getString(R.string.share_notifications_help), notificationSwitch),
+            appsRow,
+            ui.switchRow(R.drawable.ic_call, getString(R.string.share_calls_title), getString(R.string.share_calls_help), callSwitch),
+            ui.switchRow(R.drawable.ic_person, getString(R.string.share_contacts_title), getString(R.string.share_contacts_help), contactSwitch),
+            ui.switchRow(R.drawable.ic_clipboard, getString(R.string.share_clipboard_title), getString(R.string.share_clipboard_help), clipboardSwitch),
+            ui.row(R.drawable.ic_send, getString(R.string.clipboard_send_button), null, iconTint = c.accent, titleColor = c.accent) { sendClipboard() },
         ))
 
-        backgroundStatus = text("", 13f, muted = true)
-        backgroundButton = button(getString(R.string.background_allow_button)) { allowUnrestrictedBattery() }
-        column.addView(card(getString(R.string.card_background), backgroundStatus, backgroundButton))
-
-        notificationSwitch = Switch(this)
-        callSwitch = Switch(this)
-        contactSwitch = Switch(this)
-        clipboardSwitch = Switch(this)
-        column.addView(card(
-            getString(R.string.card_share),
-            switchRow(getString(R.string.share_notifications_title), getString(R.string.share_notifications_help), notificationSwitch) { on ->
-                Share.set(this, Share.NOTIFICATIONS, on)
-                if (on && !notificationAccess()) startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                SyncService.instance?.resync()
-            },
-            switchRow(getString(R.string.share_calls_title), getString(R.string.share_calls_help), callSwitch) { on ->
-                Share.set(this, Share.CALLS, on)
-                if (on && !callLogAccess()) requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG), 1)
-                SyncService.instance?.resync()
-            },
-            switchRow(getString(R.string.share_contacts_title), getString(R.string.share_contacts_help), contactSwitch) { on ->
-                Share.set(this, Share.CONTACTS, on)
-                if (on && !Contacts.granted(this)) requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 2)
-                SyncService.instance?.resync()
-            },
+        updateButton = ui.pill(getString(R.string.update_check_button)) { checkForUpdate() }
+        val updateRow = ui.row(R.drawable.ic_update, getString(R.string.updates_title), getString(R.string.version_label, versionName()), updateButton)
+        updateStatus = ui.help(updateRow)
+        column.addView(ui.label(getString(R.string.section_app)))
+        column.addView(ui.card(
+            updateRow,
+            ui.row(R.drawable.ic_list, getString(R.string.log_title), getString(R.string.log_help), ui.chevron()) { LogActivity.open(this) },
         ))
 
-        appsSummary = text("", 13f, muted = true)
-        column.addView(card(getString(R.string.card_apps), appsSummary, button(getString(R.string.apps_choose_button)) { AppsActivity.open(this) }))
+        column.addView(ui.text(getString(R.string.http_warning), 12f, muted = true).apply {
+            setLineSpacing(0f, 1.2f)
+            setPadding(ui.dp(4), ui.dp(20), ui.dp(4), 0)
+        })
 
-        column.addView(card(
-            getString(R.string.card_clipboard),
-            switchRow(getString(R.string.share_clipboard_title), getString(R.string.share_clipboard_help), clipboardSwitch) { on ->
-                Share.set(this, Share.CLIPBOARD, on)
-                SyncService.instance?.resync() // the hello tells the PC
-            },
-            button(getString(R.string.clipboard_send_button)) { sendClipboard() },
-        ))
-
-        updateStatus = text(getString(R.string.version_label, versionName()), 14f)
-        updateButton = button(getString(R.string.update_check_button)) { checkForUpdate() }
-        column.addView(card(getString(R.string.card_updates), updateStatus, updateButton))
-
-        logView = text("", 12f, muted = true).apply { typeface = Typeface.MONOSPACE }
-        column.addView(card(getString(R.string.card_activity), logView))
-
-        val scrollView = ScrollView(this).apply {
-            setBackgroundColor(c.bg)
-            addView(column)
-        }
-        scrollView.setOnApplyWindowInsetsListener { _, insets ->
-            val (left, top, right, bottom) = systemBarInsets(insets)
-            column.setPadding(dp(16) + left, dp(24) + top, dp(16) + right, dp(24) + bottom)
-            insets
-        }
-        setContentView(scrollView)
+        setContentView(ui.screen(column))
         if (savedInstanceState == null) askToPair(intent)
         // The notification that shows the background service is running. Without it the service still runs.
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -134,15 +141,15 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        SyncLog.onChange = { runOnUiThread { logView.text = SyncLog.text() } }
         Share.onPauseChange = { runOnUiThread { refresh() } }
+        KeepAlive.onConnectionChange = { runOnUiThread { refresh() } }
         KeepAlive.start(this) // the app is on screen, so Android allows it even if the service was stopped
         refresh()
     }
 
     override fun onPause() {
-        SyncLog.onChange = null
         Share.onPauseChange = null
+        KeepAlive.onConnectionChange = null
         super.onPause()
     }
 
@@ -176,19 +183,29 @@ class MainActivity : Activity() {
         appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else resources.getQuantityString(R.plurals.apps_summary_some, turnedOff, turnedOff)
         refreshing = false
         val unrestricted = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        backgroundStatus.setText(if (unrestricted) R.string.background_unrestricted else R.string.background_restricted)
-        backgroundButton.visibility = if (unrestricted) View.GONE else View.VISIBLE
+        batteryStrip.visibility = if (unrestricted) View.GONE else View.VISIBLE
+        showStatus()
+    }
+
+    /** The top of the screen: not paired, paused, connected, or not reachable, each with its own dot colour. */
+    private fun showStatus() {
+        val c = ui.c
         val pc = PcStore.get(this)
-        if (pc == null) {
-            pcStatus.setText(R.string.pc_not_paired)
-            pcStatus.setTextColor(c.text)
-            pcDetail.setText(R.string.pc_not_paired_detail)
-        } else {
-            pcStatus.setText(R.string.pc_paired)
-            pcStatus.setTextColor(c.good)
-            pcDetail.text = getString(R.string.pc_address, pc.host, pc.port)
+        val connected = KeepAlive.connected
+        val (status, dot) = when {
+            pc == null -> R.string.pc_not_paired to c.muted
+            Share.paused(this) -> R.string.status_paused to c.warn
+            connected == true -> R.string.status_connected to c.good
+            connected == false -> R.string.status_unreachable to c.warn
+            else -> R.string.status_connecting to c.muted
         }
-        logView.text = SyncLog.text()
+        pcStatus.setText(status)
+        pcStatus.setCompoundDrawablesRelativeWithIntrinsicBounds(GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(dot)
+            setSize(ui.dp(9), ui.dp(9))
+        }, null, null, null)
+        pcDetail.text = if (pc == null) getString(R.string.pc_not_paired_detail) else getString(R.string.pc_at, pc.host)
     }
 
     /** Handles the link from the PC's QR code. It asks first, because any app or web page can open such a link. */
@@ -256,50 +273,8 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    private fun text(content: String, size: Float, bold: Boolean = false, muted: Boolean = false) = TextView(this).apply {
-        text = content
-        textSize = size
-        setTextColor(if (muted) c.muted else c.text)
-        if (bold) setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, dp(4), 0, dp(4))
-    }
-
-    private fun card(title: String, vararg children: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = GradientDrawable().apply {
-            setColor(c.card)
-            setStroke(dp(1), c.border)
-            cornerRadius = dp(16).toFloat()
-        }
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
-        addView(text(title.uppercase(), 12f, bold = true, muted = true))
-        children.forEach { addView(it) }
-    }
-
-    /** A title and a line of help on the left, a switch on the right. Changes made by the code itself do not count. */
-    private fun switchRow(title: String, help: String, toggle: Switch, onChange: (Boolean) -> Unit) = LinearLayout(this).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(8), 0, dp(8))
-        addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(text(title, 15f, bold = true))
-            addView(text(help, 13f, muted = true))
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        toggle.setOnCheckedChangeListener { _, on -> if (!refreshing) onChange(on) }
-        addView(toggle)
-    }
-
-    private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        setTextColor(c.accentText)
-        background = GradientDrawable().apply {
-            setColor(c.accent)
-            cornerRadius = dp(10).toFloat()
-        }
-        setOnClickListener { onClick() }
+    /** A switch that reports the user's changes, not the ones [refresh] makes. */
+    private fun toggle(onChange: (Boolean) -> Unit) = Switch(this).apply {
+        setOnCheckedChangeListener { _, on -> if (!refreshing) onChange(on) }
     }
 }
