@@ -16,6 +16,10 @@ internal class Colors(dark: Boolean) {
     val accentText = if (dark) 0xFF0B1520.toInt() else 0xFFFFFFFF.toInt()
     val good = if (dark) 0xFF4CC26B.toInt() else 0xFF1A7F37.toInt()
     val off = if (dark) 0xFF3F454D.toInt() else 0xFFC4CBD3.toInt()
+    val accentSoft = if (dark) 0xFF21364B.toInt() else 0xFFE3EEF9.toInt()
+    val warn = if (dark) 0xFFE3B341.toInt() else 0xFF9A6700.toInt()
+    val warnSoft = if (dark) 0xFF3A3220.toInt() else 0xFFFFF5D6.toInt()
+    val bad = if (dark) 0xFFF47067.toInt() else 0xFFCF222E.toInt()
 }
 
 internal fun Context.colors() = Colors(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)

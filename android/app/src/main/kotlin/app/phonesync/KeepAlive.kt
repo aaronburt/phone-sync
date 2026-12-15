@@ -56,7 +56,7 @@ class KeepAlive : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = notification(this, connected)
+        val notification = notification(this, connected == true)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -96,14 +96,20 @@ class KeepAlive : Service() {
         @Volatile
         private var instance: KeepAlive? = null
 
-        /** Whether the last thing sent to the PC got through. */
+        /** Whether the last thing sent to the PC got through; null until something has been sent. */
         @Volatile
-        private var connected = false
+        var connected: Boolean? = null
+            private set
 
-        /** Called by the sender after each request, so the notification says whether the PC is reachable. */
+        /** Set by the main screen while it is visible, so its status follows. Called from any thread. */
+        @Volatile
+        var onConnectionChange: (() -> Unit)? = null
+
+        /** Called by the sender after each request, so the notification and the screen say whether the PC is reachable. */
         fun report(ok: Boolean) {
             if (ok == connected) return
             connected = ok
+            onConnectionChange?.invoke()
             val service = instance ?: return
             service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(service, ok))
         }
@@ -111,7 +117,7 @@ class KeepAlive : Service() {
         /** Shows the notification again, for when sharing was paused or resumed. */
         fun refreshNotification() {
             val service = instance ?: return
-            service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(service, connected))
+            service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(service, connected == true))
         }
 
         /** Does nothing without a paired PC, or when it is already running. Android can refuse (the app is in the background and not allowed to start it). */
