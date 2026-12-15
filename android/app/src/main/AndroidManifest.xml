@@ -15,6 +15,9 @@
     <!-- Lets the app ask for "Unrestricted" battery use, without which Android can still pause it. The app is sideloaded, not on Play. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:ignore="BatteryLife" />
 
+    <!-- Lets the app's own "Install update" button hand the new APK to Android. The app is sideloaded, not on Play. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -79,6 +82,10 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
         <service
             android:name=".SyncService"

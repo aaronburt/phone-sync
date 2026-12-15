@@ -40,8 +40,15 @@ Name: "{autoprograms}\PhoneSync"; Filename: "{app}\phonesync.exe"
 
 [Run]
 Filename: "{app}\phonesync.exe"; Description: "Start PhoneSync"; Flags: nowait postinstall skipifsilent
+; The app's own "Install update" button runs this installer silently with /RELAUNCH=1, so the new version starts by itself.
+Filename: "{app}\phonesync.exe"; Flags: nowait; Check: Relaunching
 
 [Code]
+function Relaunching: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
 // Uninstalling keeps the pairing key and settings unless the user says otherwise. A silent
 // uninstall never deletes them.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

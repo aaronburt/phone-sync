@@ -1,6 +1,7 @@
 package app.phonesync
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -36,5 +37,13 @@ class UpdateTest {
         assertNull(Update.parseVersion("1"))
         assertNull(Update.parseVersion("a.b"))
         assertNull(Update.parseVersion("1.b"))
+    }
+
+    @Test
+    fun onlyDownloadsFromThisRepositorysReleases() {
+        assertTrue(Update.trustedDownload("https://github.com/aaronburt/phone-sync/releases/download/android-v1.2/phonesync-android-v1.2.apk"))
+        assertFalse(Update.trustedDownload("https://evil.example/phonesync.apk"))
+        assertFalse(Update.trustedDownload("http://github.com/aaronburt/phone-sync/releases/download/x/y.apk"))
+        assertFalse(Update.trustedDownload("https://github.com/someone-else/phone-sync/releases/download/x/y.apk"))
     }
 }

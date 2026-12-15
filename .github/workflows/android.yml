@@ -38,6 +38,21 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      # The fixed release key (see android/app/build.gradle.kts). Pull requests from forks get no secrets
+      # and are built with the debug key instead.
+      - name: Load the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/phonesync.jks"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/phonesync.jks" >> "$GITHUB_ENV"
+            echo "SIGNING_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key set: this APK can't be installed over a release APK"
+          fi
+
       - name: Test, lint, and build the APK
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -48,6 +63,8 @@ jobs:
             -PappVersionName="$VERSION" \
             -PappVersionCode="$((major * 1000 + minor))"
           cp android/app/build/outputs/apk/debug/app-debug.apk "phonesync-android-v$VERSION.apk"
+          # Say which key signed it, so a missing or wrong key shows up in the log.
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "phonesync-android-v$VERSION.apk" | grep "SHA-256"
 
       - uses: actions/upload-artifact@v7
         with:
