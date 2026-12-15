@@ -12,6 +12,7 @@ class ShareActivity : Activity() {
         val text = intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         when {
             text.isNullOrEmpty() -> Unit
+            Share.paused(this) -> Toast.makeText(this, R.string.clipboard_paused, Toast.LENGTH_LONG).show()
             !Share.get(this, Share.CLIPBOARD) -> Toast.makeText(this, R.string.clipboard_off, Toast.LENGTH_LONG).show()
             else -> {
                 Clipboard.send(this, text)

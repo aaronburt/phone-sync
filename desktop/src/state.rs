@@ -67,6 +67,8 @@ pub struct State {
     pub paired: bool,
     pub hides_notifications: bool,
     pub hides_calls: bool,
+    /// The phone's hello says sharing is paused (its master switch). Everything is hidden then.
+    pub paused: bool,
     /// Battery charge in percent, and whether it is charging, as of the last hello. Older phones send neither.
     pub battery: Option<(i64, bool)>,
     /// How the phone is connected: wifi, mobile, ethernet, other or none. Empty when the phone did not say.
@@ -108,6 +110,7 @@ impl State {
                 let shares = |name: &str| share.and_then(|s| s.get(name)).is_none_or(|v| v.as_bool().unwrap_or(true));
                 self.hides_notifications = !shares("notifications");
                 self.hides_calls = !shares("calls");
+                self.paused = e.get("paused").and_then(Value::as_bool).unwrap_or(false);
                 self.battery = e.get("battery").and_then(Value::as_f64).map(|p| (p as i64, e.get("charging").and_then(Value::as_bool).unwrap_or(false)));
                 self.network = e.str_field("network");
                 self.phone_shares_clipboard = share.and_then(|s| s.get("clipboard")).and_then(Value::as_bool).unwrap_or(false);
@@ -179,6 +182,9 @@ impl State {
 
     /// "87% charging, Wi-Fi" for the sidebar, or nothing while the phone has said nothing about itself.
     pub fn phone_status(&self) -> String {
+        if self.paused {
+            return "Sharing paused".into();
+        }
         let battery = self.battery.map(|(percent, charging)| format!("{percent}%{}", if charging { " charging" } else { "" }));
         let network = match self.network.as_str() {
             "wifi" => Some("Wi-Fi"),
@@ -282,6 +288,18 @@ mod tests {
         assert!(!s.hides_notifications && !s.hides_calls);
         s.apply(&events(r#"{"type":"hello","phone":"P","share":{"notifications":true,"calls":false}}"#)).unwrap();
         assert!(!s.hides_notifications && s.hides_calls);
+    }
+
+    #[test]
+    fn paused_hello_hides_everything_and_says_so() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"hello","phone":"P","battery":50,"network":"wifi"}"#)).unwrap();
+        assert!(!s.paused && s.phone_status() == "50%, Wi-Fi");
+        s.apply(&events(r#"{"type":"hello","phone":"P","paused":true,"share":{"notifications":false,"calls":false,"clipboard":false}}"#)).unwrap();
+        assert!(s.paused && s.hides_notifications && s.hides_calls && !s.phone_shares_clipboard);
+        assert_eq!(s.phone_status(), "Sharing paused");
+        s.apply(&events(r#"{"type":"hello","phone":"P","share":{"notifications":true,"calls":true,"clipboard":false}}"#)).unwrap();
+        assert!(!s.paused && !s.hides_notifications);
     }
 
     #[test]
