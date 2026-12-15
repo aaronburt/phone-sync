@@ -1,6 +1,7 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod base64;
+mod code;
 mod config;
 mod json;
 mod pairing;
@@ -87,10 +88,27 @@ fn main() {
                 if first_hello {
                     let _ = std::fs::write(&paired_path, "1");
                 }
+                let copied_code = toasts
+                    .iter()
+                    .rev()
+                    .find_map(|t| t.code.as_deref())
+                    .filter(|_| config::flag("copy_codes", true))
+                    .and_then(|code| {
+                        *echo.lock().unwrap() = code.to_string();
+                        sys::set_clipboard_text(code).then(|| code.to_string())
+                    });
                 // Windows notifications, when the user has them on. Three at most at once, so a burst is not a flood.
                 if !toasts.is_empty() && config::flag("toasts", true) {
                     for toast in toasts.iter().take(3) {
-                        sys::notify(&toast.title, &one_line(&toast.text));
+                        if let Some(code) = &toast.code {
+                            if copied_code.as_deref() == Some(code.as_str()) {
+                                sys::notify(&toast.title, &format!("Code {code} copied. Paste it with Ctrl+V"));
+                            } else {
+                                sys::notify(&toast.title, &format!("Code {code}: open PhoneSync to copy it"));
+                            }
+                        } else {
+                            sys::notify(&toast.title, &one_line(&toast.text));
+                        }
                     }
                 }
                 let state = state.clone();
@@ -159,6 +177,28 @@ fn main() {
             if let Err(e) = config::set_flag("toasts", on) {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_error_text(format!("Can't save the setting: {e}").into());
+                }
+            }
+        }
+    });
+    ui.set_copy_codes(config::flag("copy_codes", true));
+    ui.on_copy_codes_toggled({
+        let weak = ui.as_weak();
+        move |on| {
+            if let Err(e) = config::set_flag("copy_codes", on) {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_error_text(format!("Can't save the setting: {e}").into());
+                }
+            }
+        }
+    });
+    ui.on_copy_code({
+        let (echo, weak) = (echo.clone(), ui.as_weak());
+        move |code| {
+            *echo.lock().unwrap() = code.to_string();
+            if !sys::set_clipboard_text(&code) {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_error_text("Can't copy the code to the clipboard".into());
                 }
             }
         }
@@ -399,6 +439,7 @@ fn refresh(ui: &MainWindow, state: &Shared) {
             has_icon: pictures.contains_key(n.package.as_str()),
             initial: n.app.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
             color: app_color(&n.app),
+            code: code::one_time_code(&format!("{} {}", n.title, n.text)).unwrap_or_default().into(),
         })
         .collect();
 
