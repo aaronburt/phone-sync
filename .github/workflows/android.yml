@@ -49,7 +49,7 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/phonesync.jks"
             password=$(printf %s "$KEYSTORE_PASSWORD" | tr -d '\r\n') # a pasted secret can end in a line break
             # Fails here, with a clear message, if the secrets don't open the keystore.
-            keytool -list -keystore "$RUNNER_TEMP/phonesync.jks" -storepass "$password" -alias phonesync | head -3
+            keytool -list -keystore "$RUNNER_TEMP/phonesync.jks" -storepass "$password" -alias phonesync
             echo "::add-mask::$password"
             echo "SIGNING_KEYSTORE=$RUNNER_TEMP/phonesync.jks" >> "$GITHUB_ENV"
             echo "SIGNING_PASSWORD=$password" >> "$GITHUB_ENV"
