@@ -46,13 +46,15 @@ Install the APK, then in the app:
    camera, tap the link it offers, and tap Pair. The key is saved in `%APPDATA%\PhoneSync\key` on the PC.
    **Make a new key** there disconnects the paired phone.
 
+**Pause all sharing** (top of the app, and a button on the notification that shows PhoneSync is running) is a master switch: nothing is sent while it is on, the PC shows "Sharing paused", and your other switches come back as they were when you resume.
+
 ## Wire format
 
 Phone to PC: `POST /events` with `Authorization: Bearer <key>`, `Content-Length` body, JSON `{"events": [ ... ]}`. PC replies 204 (ok), 400 (unreadable) or 401 (missing or wrong key).
 
 | type | fields |
 | --- | --- |
-| `hello` | `phone`, `share` (`notifications`, `calls`, `clipboard`: booleans), `battery` (percent), `charging` (boolean), `network` (`wifi`, `mobile`, `ethernet`, `other`, `none`). Sent every 30 seconds |
+| `hello` | `phone`, `share` (`notifications`, `calls`, `clipboard`: booleans), `battery` (percent), `charging` (boolean), `network` (`wifi`, `mobile`, `ethernet`, `other`, `none`), `paused` (boolean, only sent when true: the phone's master switch is on, so every `share` flag is false and `battery`/`network` are left out). Sent every 30 seconds |
 | `notifications_snapshot` | `notifications`: list of the objects below, without `type` |
 | `notification_posted` | `key`, `package`, `app`, `title`, `text`, `time` (ms since epoch) |
 | `notification_removed` | `key` |

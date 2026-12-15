@@ -3,6 +3,13 @@
     <string name="app_name">PhoneSync</string>
     <string name="intro_summary">Sends your notifications and call log to a PC on this network. The pairing key travels over plain HTTP, so use it only on a network you trust.</string>
     <string name="card_pc">PC</string>
+    <string name="card_pause">Pause</string>
+    <string name="pause_title">Pause all sharing</string>
+    <string name="pause_help">Stops everything going to the PC at once, and the PC shows the phone as paused. Your other switches stay as they are</string>
+    <string name="pause_action">Pause sharing</string>
+    <string name="resume_action">Resume sharing</string>
+    <string name="clipboard_paused">Sharing is paused. Resume it in PhoneSync first</string>
+    <string name="keepalive_paused">Sharing is paused</string>
     <string name="card_share">Share with your PC</string>
     <string name="share_notifications_title">Send notifications</string>
     <string name="share_notifications_help">Includes SMS and RCS. Off hides Notifications on the PC</string>

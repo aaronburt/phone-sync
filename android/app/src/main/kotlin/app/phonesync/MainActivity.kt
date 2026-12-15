@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var pcDetail: TextView
     private lateinit var backgroundStatus: TextView
     private lateinit var backgroundButton: Button
+    private lateinit var pauseSwitch: Switch
     private lateinit var notificationSwitch: Switch
     private lateinit var callSwitch: Switch
     private lateinit var contactSwitch: Switch
@@ -56,6 +57,12 @@ class MainActivity : Activity() {
         pcStatus = text("", 16f, bold = true)
         pcDetail = text("", 13f, muted = true)
         column.addView(card(getString(R.string.card_pc), pcStatus, pcDetail))
+
+        pauseSwitch = Switch(this)
+        column.addView(card(
+            getString(R.string.card_pause),
+            switchRow(getString(R.string.pause_title), getString(R.string.pause_help), pauseSwitch) { on -> Share.setPaused(this, on) },
+        ))
 
         backgroundStatus = text("", 13f, muted = true)
         backgroundButton = button(getString(R.string.background_allow_button)) { allowUnrestrictedBattery() }
@@ -128,12 +135,14 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         SyncLog.onChange = { runOnUiThread { logView.text = SyncLog.text() } }
+        Share.onPauseChange = { runOnUiThread { refresh() } }
         KeepAlive.start(this) // the app is on screen, so Android allows it even if the service was stopped
         refresh()
     }
 
     override fun onPause() {
         SyncLog.onChange = null
+        Share.onPauseChange = null
         super.onPause()
     }
 
@@ -157,10 +166,12 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         refreshing = true
-        notificationSwitch.isChecked = Share.get(this, Share.NOTIFICATIONS) && notificationAccess()
-        callSwitch.isChecked = Share.get(this, Share.CALLS) && callLogAccess()
-        contactSwitch.isChecked = Share.get(this, Share.CONTACTS) && Contacts.granted(this)
-        clipboardSwitch.isChecked = Share.get(this, Share.CLIPBOARD)
+        pauseSwitch.isChecked = Share.paused(this)
+        // The switches show what the user chose; pausing does not flip them, so resuming brings back the same set.
+        notificationSwitch.isChecked = Share.stored(this, Share.NOTIFICATIONS) && notificationAccess()
+        callSwitch.isChecked = Share.stored(this, Share.CALLS) && callLogAccess()
+        contactSwitch.isChecked = Share.stored(this, Share.CONTACTS) && Contacts.granted(this)
+        clipboardSwitch.isChecked = Share.stored(this, Share.CLIPBOARD)
         val turnedOff = Apps.blocked(this).size
         appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else resources.getQuantityString(R.plurals.apps_summary_some, turnedOff, turnedOff)
         refreshing = false
@@ -208,6 +219,7 @@ class MainActivity : Activity() {
         val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
         when {
             text.isNullOrEmpty() -> Toast.makeText(this, R.string.clipboard_empty, Toast.LENGTH_SHORT).show()
+            Share.paused(this) -> Toast.makeText(this, R.string.clipboard_paused, Toast.LENGTH_LONG).show()
             !Share.get(this, Share.CLIPBOARD) -> Toast.makeText(this, R.string.clipboard_off, Toast.LENGTH_LONG).show()
             else -> {
                 Clipboard.send(this, text)

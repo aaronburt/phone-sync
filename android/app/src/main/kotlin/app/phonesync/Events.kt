@@ -21,7 +21,9 @@ fun helloEvent(context: Context): JSONObject {
             .put("notifications", Share.get(context, Share.NOTIFICATIONS))
             .put("calls", Share.get(context, Share.CALLS))
             .put("clipboard", Share.get(context, Share.CLIPBOARD)))
-        .put("network", networkKind(context))
+    // Paused means nothing about the phone goes to the PC but the fact that it is paused.
+    if (Share.paused(context)) return hello.put("paused", true)
+    hello.put("network", networkKind(context))
     val battery = context.getSystemService(BatteryManager::class.java)
     val percent = battery?.let { batteryPercent(it.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)) }
     if (battery != null && percent != null) hello.put("battery", percent).put("charging", battery.isCharging)

@@ -62,6 +62,11 @@ class KeepAlive : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        // The button on the notification. Everything is already running, only the pause changes.
+        if (intent?.action == ACTION_TOGGLE_PAUSE) {
+            Share.setPaused(this, !Share.paused(this))
+            return START_STICKY
+        }
         // A second start must not stack up a second pair of timers.
         handler.removeCallbacksAndMessages(null)
         handler.post(helloTick)
@@ -83,6 +88,7 @@ class KeepAlive : Service() {
     companion object {
         private const val CHANNEL_ID = "keepalive"
         private const val NOTIFICATION_ID = 1
+        private const val ACTION_TOGGLE_PAUSE = "app.phonesync.TOGGLE_PAUSE"
         private const val HELLO_MS = 30_000L
         private const val CLIPBOARD_MS = 3_000L
         private const val LOCK_MS = 120_000L
@@ -102,6 +108,12 @@ class KeepAlive : Service() {
             service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(service, ok))
         }
 
+        /** Shows the notification again, for when sharing was paused or resumed. */
+        fun refreshNotification() {
+            val service = instance ?: return
+            service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(service, connected))
+        }
+
         /** Does nothing without a paired PC, or when it is already running. Android can refuse (the app is in the background and not allowed to start it). */
         fun start(context: Context) {
             if (instance != null || PcStore.get(context) == null) return
@@ -118,11 +130,21 @@ class KeepAlive : Service() {
             channel.setShowBadge(false)
             manager.createNotificationChannel(channel)
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val paused = Share.paused(context)
+            val toggle = PendingIntent.getService(
+                context, 1, Intent(context, KeepAlive::class.java).setAction(ACTION_TOGGLE_PAUSE), PendingIntent.FLAG_IMMUTABLE,
+            )
+            val text = when {
+                paused -> R.string.keepalive_paused
+                ok -> R.string.keepalive_connected
+                else -> R.string.keepalive_waiting
+            }
             return Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(R.string.app_name))
-                .setContentText(context.getString(if (ok) R.string.keepalive_connected else R.string.keepalive_waiting))
+                .setContentText(context.getString(text))
                 .setContentIntent(open)
+                .addAction(Notification.Action.Builder(null, context.getString(if (paused) R.string.resume_action else R.string.pause_action), toggle).build())
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setOngoing(true)
                 .build()
