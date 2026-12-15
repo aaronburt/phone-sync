@@ -25,6 +25,7 @@ slint::include_modules!();
 const HTTP_PORT: u16 = 47821;
 
 type Shared = Arc<Mutex<State>>;
+type UpdateFound = (String, Option<String>);
 
 fn main() {
     // Only one copy runs. Starting another (the Start menu, or the installer's "Start PhoneSync") shows the first one's window.
@@ -235,7 +236,8 @@ fn main() {
     // "Check for updates": looks at GitHub, then the same button installs the new version (or opens
     // the release page when the release has no installer).
     ui.set_update_status(format!("Version {}", update::show(update::current())).into());
-    let pending: Arc<Mutex<Option<(String, Option<String>)>>> = Arc::new(Mutex::new(None));
+    // Once a newer version is found: its release page, and its installer when the release has one.
+    let pending: Arc<Mutex<Option<UpdateFound>>> = Arc::new(Mutex::new(None));
     ui.on_update_clicked({
         let weak = ui.as_weak();
         move || {
