@@ -101,6 +101,16 @@ jobs:
             if (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').PhoneSync) { throw "no start-with-Windows entry after $round" }
             if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\PhoneSync.lnk")) { throw "no Start menu shortcut after $round" }
           }
+          # What the app's "Install update" button does: a silent upgrade that starts the app afterwards.
+          if (Get-Process phonesync -ErrorAction SilentlyContinue) { throw 'the app started without /RELAUNCH=1' }
+          Start-Process $setup -ArgumentList ($silent + '/RELAUNCH=1') -Wait
+          $started = $false
+          foreach ($try in 1..10) {
+            if (Get-Process phonesync -ErrorAction SilentlyContinue) { $started = $true; break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $started) { throw 'the app did not start after /RELAUNCH=1' }
+          Stop-Process -Name phonesync -Force
           Start-Process "$app\unins000.exe" -ArgumentList $silent -Wait
           if (Test-Path "$app\phonesync.exe") { throw 'phonesync.exe is still there after uninstall' }
           if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').PhoneSync) { throw 'the start-with-Windows entry is still there after uninstall' }

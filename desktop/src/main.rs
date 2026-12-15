@@ -25,6 +25,7 @@ slint::include_modules!();
 const HTTP_PORT: u16 = 47821;
 
 type Shared = Arc<Mutex<State>>;
+type UpdateFound = (String, Option<String>);
 
 fn main() {
     // Only one copy runs. Starting another (the Start menu, or the installer's "Start PhoneSync") shows the first one's window.
@@ -232,34 +233,55 @@ fn main() {
         show_pair(&ui, &key.lock().unwrap());
     }
 
-    // "Check for updates": looks at GitHub, then the same button opens the release page.
+    // "Check for updates": looks at GitHub, then the same button installs the new version (or opens
+    // the release page when the release has no installer).
     ui.set_update_status(format!("Version {}", update::show(update::current())).into());
-    let update_url: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    // Once a newer version is found: its release page, and its installer when the release has one.
+    let pending: Arc<Mutex<Option<UpdateFound>>> = Arc::new(Mutex::new(None));
     ui.on_update_clicked({
         let weak = ui.as_weak();
         move || {
-            if let Some(url) = update_url.lock().unwrap().clone() {
-                update::open(&url);
-                return;
-            }
-            if let Some(ui) = weak.upgrade() {
-                ui.set_update_status("Checking...".into());
-            }
-            let (weak, update_url) = (weak.clone(), update_url.clone());
-            std::thread::spawn(move || {
-                let result = update::check();
-                let _ = weak.upgrade_in_event_loop(move |ui| match result {
-                    Ok(update::Check::Newer { version, url }) => {
-                        ui.set_update_status(format!("Version {} is available", update::show(version)).into());
-                        ui.set_update_button("Open download page".into());
-                        *update_url.lock().unwrap() = Some(url);
+            let found = pending.lock().unwrap().clone();
+            let weak = weak.clone();
+            match found {
+                Some((_, Some(installer))) => {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_update_status("Downloading the update...".into());
                     }
-                    Ok(update::Check::UpToDate) => {
-                        ui.set_update_status(format!("Up to date (version {})", update::show(update::current())).into());
+                    std::thread::spawn(move || {
+                        let result = update::install(&installer);
+                        let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                            // The installer closes this program anyway; quitting first lets it replace the files at once.
+                            Ok(()) => {
+                                ui.set_update_status("Installing... PhoneSync will restart".into());
+                                let _ = slint::quit_event_loop();
+                            }
+                            Err(e) => ui.set_update_status(format!("Update failed: {e}").into()),
+                        });
+                    });
+                }
+                Some((url, None)) => update::open(&url),
+                None => {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_update_status("Checking...".into());
                     }
-                    Err(e) => ui.set_update_status(format!("Update check failed: {e}").into()),
-                });
-            });
+                    let pending = pending.clone();
+                    std::thread::spawn(move || {
+                        let result = update::check();
+                        let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                            Ok(update::Check::Newer { version, url, installer }) => {
+                                ui.set_update_status(format!("Version {} is available", update::show(version)).into());
+                                ui.set_update_button(if installer.is_some() { "Install update" } else { "Open download page" }.into());
+                                *pending.lock().unwrap() = Some((url, installer));
+                            }
+                            Ok(update::Check::UpToDate) => {
+                                ui.set_update_status(format!("Up to date (version {})", update::show(update::current())).into());
+                            }
+                            Err(e) => ui.set_update_status(format!("Update check failed: {e}").into()),
+                        });
+                    });
+                }
+            }
         }
     });
 

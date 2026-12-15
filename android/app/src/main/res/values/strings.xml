@@ -44,7 +44,12 @@
     <string name="update_up_to_date">Up to date (version %1$s)</string>
     <string name="update_available">Version %1$s is available</string>
     <string name="update_open_download">Open download page</string>
-    <string name="update_failed">Update check failed: %1$s</string>
+    <string name="update_install_button">Install update</string>
+    <string name="update_downloading">Downloading the update…</string>
+    <string name="update_confirm">Android will ask you to confirm</string>
+    <string name="update_allow_install">Allow PhoneSync to install apps, then tap Install update again</string>
+    <string name="update_install_failed">Update not installed: %1$s</string>
+    <string name="update_failed">Update failed: %1$s</string>
     <string name="http_warning">The pairing key travels over plain HTTP, so use PhoneSync only on a network you trust.</string>
     <string name="section_share">Share with your PC</string>
     <string name="section_app">App</string>

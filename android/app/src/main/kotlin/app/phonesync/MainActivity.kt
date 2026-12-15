@@ -36,7 +36,8 @@ class MainActivity : Activity() {
     private lateinit var appsSummary: TextView
     private lateinit var updateStatus: TextView
     private lateinit var updateButton: Button
-    private var updateUrl: String? = null
+    private var updatePage: String? = null // set once a newer release is found
+    private var updateApk: String? = null
     private var refreshing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -247,11 +248,16 @@ class MainActivity : Activity() {
 
     private fun versionName(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
 
-    /** First tap asks GitHub; if there is a newer release, the button then opens its page in the browser. */
+    /** First tap asks GitHub; if there is a newer release, the button then installs it (or opens its page when it has no APK). */
     private fun checkForUpdate() {
-        val url = updateUrl
-        if (url != null) {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        val apk = updateApk
+        val page = updatePage
+        if (apk != null) {
+            installUpdate(apk)
+            return
+        }
+        if (page != null) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page)))
             return
         }
         updateStatus.setText(R.string.update_checking)
@@ -264,10 +270,28 @@ class MainActivity : Activity() {
                         updateStatus.text = getString(R.string.update_up_to_date, current)
                     } else {
                         updateStatus.text = getString(R.string.update_available, newer.version)
-                        updateButton.setText(R.string.update_open_download)
-                        updateUrl = newer.url
+                        updateButton.setText(if (newer.apk != null) R.string.update_install_button else R.string.update_open_download)
+                        updatePage = newer.url
+                        updateApk = newer.apk
                     }
                 }
+                result.onFailure { updateStatus.text = getString(R.string.update_failed, it.message ?: "") }
+            }
+        }.start()
+    }
+
+    /** Android has to allow this app to install apps first; that is a switch in system settings, so send the user there once. */
+    private fun installUpdate(apk: String) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(this, R.string.update_allow_install, Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        updateStatus.setText(R.string.update_downloading)
+        Thread {
+            val result = runCatching { Update.install(this, apk) }
+            runOnUiThread {
+                result.onSuccess { updateStatus.setText(R.string.update_confirm) }
                 result.onFailure { updateStatus.text = getString(R.string.update_failed, it.message ?: "") }
             }
         }.start()

@@ -15,6 +15,19 @@ android {
         versionCode = providers.gradleProperty("appVersionCode").map(String::toInt).getOrElse(1)
         versionName = providers.gradleProperty("appVersionName").getOrElse("0.0-dev")
     }
+    // Releases are signed with a fixed key so that a new version installs over the old one (the app's own
+    // "Install update" needs that). CI supplies the key from repository secrets; without them (a local
+    // build, a pull request from a fork) the normal debug key is used and such a build can't update a release.
+    signingConfigs {
+        getByName("debug") {
+            System.getenv("SIGNING_KEYSTORE")?.let { path ->
+                storeFile = file(path)
+                storePassword = System.getenv("SIGNING_PASSWORD")
+                keyAlias = "phonesync"
+                keyPassword = System.getenv("SIGNING_PASSWORD")
+            }
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
