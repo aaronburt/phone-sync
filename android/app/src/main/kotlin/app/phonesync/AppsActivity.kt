@@ -55,13 +55,13 @@ class AppsActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(c.bg)
-            addView(title(getString(R.string.apps_title), 24f, bold = true))
+            addView(Ui(this@AppsActivity).heading(getString(R.string.apps_title), back = true))
             addView(title(getString(R.string.apps_help), 13f, muted = true))
             addView(search)
             addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             setOnApplyWindowInsetsListener { view, insets ->
                 val (left, top, right, bottom) = systemBarInsets(insets)
-                view.setPadding(dp(16) + left, dp(24) + top, dp(16) + right, dp(8) + bottom)
+                view.setPadding(dp(16) + left, dp(8) + top, dp(16) + right, dp(8) + bottom)
                 insets
             }
         }

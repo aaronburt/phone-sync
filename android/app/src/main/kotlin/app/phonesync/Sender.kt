@@ -61,7 +61,8 @@ object Sender {
                 forgetPictures()
             }
             val note = if (code == 401) ": the PC refused the key, scan its QR code again" else ""
-            SyncLog.add("$names, ${body.size} B -> $code$note")
+            // The hello goes every 30 seconds; listing each one would bury everything else.
+            if (names == "hello" && code in 200..299) SyncLog.heartbeat() else SyncLog.add("$names, ${body.size} B -> $code$note")
         } catch (e: Exception) {
             wasDown = true
             KeepAlive.report(false)
