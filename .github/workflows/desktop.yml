@@ -103,7 +103,8 @@ jobs:
           }
           # What the app's "Install update" button does: a silent upgrade that starts the app afterwards.
           if (Get-Process phonesync -ErrorAction SilentlyContinue) { throw 'the app started without /RELAUNCH=1' }
-          Start-Process $setup -ArgumentList ($silent + '/RELAUNCH=1') -Wait
+          # Not -Wait: that also waits for the app the installer starts, which never exits.
+          (Start-Process $setup -ArgumentList ($silent + '/RELAUNCH=1') -PassThru).WaitForExit()
           $started = $false
           foreach ($try in 1..10) {
             if (Get-Process phonesync -ErrorAction SilentlyContinue) { $started = $true; break }
