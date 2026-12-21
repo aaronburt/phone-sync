@@ -21,6 +21,8 @@ fun helloEvent(context: Context): JSONObject {
             .put("notifications", Share.get(context, Share.NOTIFICATIONS))
             .put("calls", Share.get(context, Share.CALLS))
             .put("clipboard", Share.get(context, Share.CLIPBOARD)))
+    // Tells the PC not to expect a check-in every 30 seconds, so a quiet phone is not a gone one.
+    if (!Share.alwaysOn(context)) hello.put("mode", "on_trigger")
     // Paused means nothing about the phone goes to the PC but the fact that it is paused.
     if (Share.paused(context)) return hello.put("paused", true)
     hello.put("network", networkKind(context))

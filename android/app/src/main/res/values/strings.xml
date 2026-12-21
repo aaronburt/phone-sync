@@ -30,6 +30,12 @@
     <string name="keepalive_channel">Background connection</string>
     <string name="keepalive_connected">Connected to your PC</string>
     <string name="keepalive_waiting">Can\'t reach your PC, trying again</string>
+    <string name="keepalive_unreachable">Can\'t reach your PC</string>
+    <string name="section_mode">Battery</string>
+    <string name="mode_trigger_title">On trigger</string>
+    <string name="mode_trigger_help">Sends when a notification or call arrives, and when you turn the screen on. The PC shows when it last heard from the phone. Text copied on the PC arrives when you wake the phone</string>
+    <string name="mode_always_title">Always On (Power Hungry)</string>
+    <string name="mode_always_help">Checks in every 30 seconds, so the PC knows at once if the phone is gone. Keeps the phone awake and uses much more battery</string>
     <string name="background_restricted">Android may pause PhoneSync with the screen off</string>
     <string name="background_allow_button">Allow</string>
     <string name="version_label">Version %1$s</string>
@@ -61,8 +67,8 @@
     <string name="updates_title">Updates</string>
     <string name="log_title">Activity log</string>
     <string name="log_help">What was sent, for troubleshooting</string>
-    <string name="log_heartbeat">The PC last answered at %1$s. These checks go every 30 seconds and are not listed below.</string>
-    <string name="log_no_heartbeat">The PC has not answered yet. PhoneSync checks every 30 seconds.</string>
+    <string name="log_heartbeat">The PC last answered at %1$s. Successful check-ins are not listed below.</string>
+    <string name="log_no_heartbeat">The PC has not answered yet.</string>
     <string name="log_empty">Nothing yet</string>
     <string name="back_action">Back</string>
 </resources>

@@ -5,8 +5,8 @@
 use crate::pairing;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -29,6 +29,12 @@ enum Request {
 /// The pairing key. The UI can replace it while the server is running.
 pub type Key = Arc<Mutex<String>>;
 
+/// A number that stays the same while this program runs and differs the next time.
+fn run_id() -> u128 {
+    static RUN: OnceLock<u128> = OnceLock::new();
+    *RUN.get_or_init(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()))
+}
+
 /// Accepts connections forever, one thread per connection.
 pub fn serve(listener: TcpListener, key: Key, handler: Handler, clipboard: ClipboardSource) {
     for stream in listener.incoming().flatten() {
@@ -45,7 +51,8 @@ fn handle(mut stream: TcpStream, key: &Key, handler: &Handler, clipboard: &Clipb
     match read_request(&mut stream, key) {
         Ok(Request::Events(body)) => {
             let status = if handler(&body).is_ok() { "204 No Content" } else { "400 Bad Request" };
-            write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            // The phone compares the run with the last one: a new one means this app was restarted and has forgotten everything.
+            write!(stream, "HTTP/1.1 {status}\r\nX-PC-Run: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", run_id())
         }
         Ok(Request::Clipboard(after)) => match clipboard(after) {
             (id, Some(text)) => {

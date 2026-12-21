@@ -194,6 +194,8 @@ export component MainWindow inherits Window {
 
     in property <string> phone-name;
     in property <bool> connected;
+    // "Last seen 5 min ago", for a phone that only sends when something happens and has been quiet. Else empty.
+    in property <string> last-seen;
     // Battery and network of the phone, for example "87% charging, Wi-Fi". Empty when not known.
     in property <string> phone-status;
     in property <string> error-text;
@@ -264,7 +266,7 @@ export component MainWindow inherits Window {
                                 background: root.connected ? Theme.good : Theme.text-3;
                             }
                             Text {
-                                text: root.connected ? "Connected" : "Not connected";
+                                text: root.connected ? "Connected" : (root.last-seen != "" ? root.last-seen : "Not connected");
                                 font-size: 12px;
                                 color: root.connected ? Theme.good : Theme.text-3;
                             }
@@ -368,7 +370,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 if root.notifications.length == 0: Text {
-                    text: root.search-text != "" || root.app-filter != "All apps" ? "No notifications match." : (root.connected ? "No notifications right now." : "Waiting for your phone. Open Pair a phone and scan the code with your phone's camera.");
+                    text: root.search-text != "" || root.app-filter != "All apps" ? "No notifications match." : (root.connected || root.last-seen != "" ? "No notifications right now." : "Waiting for your phone. Open Pair a phone and scan the code with your phone's camera.");
                     color: Theme.text-3;
                     font-size: 14px;
                 }
@@ -431,7 +433,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 if root.calls.length == 0: Text {
-                    text: root.call-filter != 0 ? "No calls match." : (root.connected ? "No calls to show." : "Waiting for your phone.");
+                    text: root.call-filter != 0 ? "No calls match." : (root.connected || root.last-seen != "" ? "No calls to show." : "Waiting for your phone.");
                     color: Theme.text-3;
                     font-size: 14px;
                 }

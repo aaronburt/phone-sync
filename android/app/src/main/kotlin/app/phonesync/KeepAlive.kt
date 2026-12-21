@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
@@ -15,15 +17,16 @@ import android.os.Looper
 import android.os.PowerManager
 
 /**
- * Keeps the phone talking to the PC with the screen off and the app closed.
+ * Keeps the app running with the screen off and the app closed, in one of two modes (see [Share.alwaysOn]).
  *
- * Without this the only thing running is the notification listener, and Android lets the CPU sleep under it:
- * the 30 second hello never fires, and the PC calls the phone gone after 90 seconds. A foreground service
- * stops Android from ending the process, and the wake lock keeps the CPU awake for the timers (the lock only
- * works through Doze when battery use is Unrestricted for this app).
+ * On trigger, the default: nothing runs on a timer and the phone is left to sleep. Android wakes the app for each
+ * notification and call log change, and this service adds one more trigger, the screen coming on ([checkIn]).
  *
- * It is started from the app, at boot, and when notification access connects, and Android restarts it if it
- * is ever killed.
+ * Always On: the old behaviour. A hello every 30 seconds and a clipboard poll every 3, with a wake lock that keeps
+ * the CPU awake for those timers (the lock only works through Doze when battery use is Unrestricted for this app).
+ *
+ * In both, a foreground service stops Android from ending the process. It is started from the app, at boot, and
+ * when notification access connects, and Android restarts it if it is ever killed.
  */
 class KeepAlive : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -50,9 +53,15 @@ class KeepAlive : Service() {
         }
     }
 
+    /** On trigger, the screen coming on refreshes the PC: battery, clipboard, and anything it missed while away. */
+    private val screenOn = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = checkIn(context)
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
+        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -67,10 +76,15 @@ class KeepAlive : Service() {
             Share.setPaused(this, !Share.paused(this))
             return START_STICKY
         }
-        // A second start must not stack up a second pair of timers.
+        // A second start must not stack up a second pair of timers. This is also how a change of mode takes effect.
         handler.removeCallbacksAndMessages(null)
-        handler.post(helloTick)
-        handler.post(clipboardTick)
+        if (Share.alwaysOn(this)) {
+            handler.post(helloTick)
+            handler.post(clipboardTick)
+        } else {
+            if (lock.isHeld) lock.release()
+            checkIn(this)
+        }
         SyncLog.add("running in the background")
         return START_STICKY
     }
@@ -79,6 +93,7 @@ class KeepAlive : Service() {
 
     override fun onDestroy() {
         instance = null
+        unregisterReceiver(screenOn)
         handler.removeCallbacksAndMessages(null)
         if (lock.isHeld) lock.release()
         SyncLog.add("stopped running in the background")
@@ -120,6 +135,18 @@ class KeepAlive : Service() {
             service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(service, connected == true))
         }
 
+        /** On trigger only: says hello and asks for the PC's clipboard, once. Always On does both on its timers. */
+        fun checkIn(context: Context) {
+            if (Share.alwaysOn(context) || PcStore.get(context) == null) return
+            Sender.send(context, helloEvent(context))
+            if (Share.get(context, Share.CLIPBOARD)) Clipboard.poll(context)
+        }
+
+        /** Restarts a running service so it picks up the other mode. */
+        fun applyMode(context: Context) {
+            if (instance == null) start(context) else context.startForegroundService(Intent(context, KeepAlive::class.java))
+        }
+
         /** Does nothing without a paired PC, or when it is already running. Android can refuse (the app is in the background and not allowed to start it). */
         fun start(context: Context) {
             if (instance != null || PcStore.get(context) == null) return
@@ -143,7 +170,8 @@ class KeepAlive : Service() {
             val text = when {
                 paused -> R.string.keepalive_paused
                 ok -> R.string.keepalive_connected
-                else -> R.string.keepalive_waiting
+                Share.alwaysOn(context) -> R.string.keepalive_waiting
+                else -> R.string.keepalive_unreachable
             }
             return Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)

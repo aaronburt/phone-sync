@@ -5,6 +5,7 @@ import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.CallLog
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -13,7 +14,7 @@ import org.json.JSONObject
 
 /**
  * Android starts and keeps this running once the user turns on notification access.
- * It forwards notifications and call log changes to the PC. [KeepAlive] does the regular hello.
+ * It forwards notifications and call log changes to the PC. [KeepAlive] says hello.
  */
 class SyncService : NotificationListenerService() {
     private val handler = Handler(Looper.getMainLooper())
@@ -22,6 +23,8 @@ class SyncService : NotificationListenerService() {
 
     private val callObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) {
+            // Keeps the phone awake through the short wait below. The lock runs out by itself.
+            getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonesync:calls").acquire(5000)
             handler.removeCallbacks(callsChanged)
             handler.postDelayed(callsChanged, 1000)
         }
@@ -81,6 +84,7 @@ class SyncService : NotificationListenerService() {
         Sender.send(this, helloEvent(this), snapshot)
         sendIcons(packages)
         sendCalls()
+        if (Share.get(this, Share.CLIPBOARD)) Clipboard.poll(this)
     }
 
     /** One request per icon, because together they would be bigger than the PC accepts in one. */

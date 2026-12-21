@@ -62,7 +62,7 @@ fn main() {
                 let (state, clipboard_on) = (state.clone(), clipboard_on.clone());
                 Arc::new(move |after| {
                     let mut s = state.lock().unwrap();
-                    s.last_seen = Some(std::time::Instant::now()); // the phone asks every few seconds, so it is there
+                    s.last_seen = Some(std::time::Instant::now()); // the phone is asking, so it is there
                     match &s.pc_clipboard {
                         Some((id, text)) if clipboard_on.load(Ordering::SeqCst) => (*id, after.filter(|&seen| seen < *id).map(|_| text.clone())),
                         _ => (0, None),
@@ -188,7 +188,7 @@ fn main() {
             last_sequence.set(sequence);
             let wanted = clipboard_on.load(Ordering::SeqCst) && {
                 let s = state.lock().unwrap();
-                s.connected() && s.phone_shares_clipboard
+                s.reachable() && s.phone_shares_clipboard
             };
             let Some(text) = sys::clipboard_text().filter(|_| wanted) else { return };
             if text.is_empty() || text.len() > state::MAX_CLIPBOARD_BYTES || text == *echo.lock().unwrap() {
@@ -429,7 +429,10 @@ fn refresh(ui: &MainWindow, state: &Shared) {
     let missed = s.unseen_missed();
     ui.set_phone_name(if s.phone.is_empty() { "No phone yet".into() } else { SharedString::from(s.phone.as_str()) });
     ui.set_connected(s.connected());
-    ui.set_phone_status(if s.connected() { s.phone_status().into() } else { "".into() });
+    // A phone on trigger that has been quiet: say when it was last heard from instead of "Not connected".
+    let quiet = s.last_seen.filter(|_| s.on_trigger && !s.connected());
+    ui.set_last_seen(quiet.map(|t| format!("Last seen {}", ago(t.elapsed().as_millis() as i64, 0))).unwrap_or_default().into());
+    ui.set_phone_status(if s.reachable() { s.phone_status().into() } else { "".into() });
     ui.set_missed_badge(if missed > 0 { format!("{missed} missed").into() } else { "".into() });
     ui.set_notification_count(if s.notifications.is_empty() { "".into() } else { s.notifications.len().to_string().into() });
     ui.set_show_notifications(!s.hides_notifications);
