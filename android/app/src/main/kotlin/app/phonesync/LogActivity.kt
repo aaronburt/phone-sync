@@ -11,7 +11,6 @@ import android.text.style.ForegroundColorSpan
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** What the app has sent and done lately, for troubleshooting. Failures are shown in red. */
 class LogActivity : Activity() {
     private lateinit var ui: Ui
     private lateinit var heartbeat: TextView

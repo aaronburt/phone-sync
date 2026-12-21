@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Runs the desktop app in screenshot mode with a fake phone and saves one PNG per tab.
-#
-# Usage: screenshots.sh <app> <folder> <prefix>   e.g. screenshots.sh desktop/target/release/phonesync.exe shots light
-# Files come out as <folder>/<prefix>-<tab>.png. The theme is whatever the OS is set to.
 set -euo pipefail
 
 app=${1:?usage: screenshots.sh <app> <folder> <prefix>}
@@ -11,7 +7,6 @@ prefix=${3:?}
 mkdir -p "$folder"
 folder=$(cd "$folder" && pwd)
 
-# A private app data folder, so the app makes its own key and we can read it.
 data=$(mktemp -d)
 export APPDATA="$data" PHONESYNC_SHOTS="$folder" PHONESYNC_SHOT_PREFIX="$prefix"
 "$app" &
@@ -19,7 +14,7 @@ pid=$!
 
 for _ in $(seq 50); do [ -s "$data/PhoneSync/key" ] && break; sleep 0.2; done
 key=$(cat "$data/PhoneSync/key")
-sleep 1 # the server starts right after the key is saved
+sleep 1
 
 now=$(( $(date +%s) * 1000 ))
 min=60000
@@ -45,7 +40,6 @@ JSON
 sleep 1
 touch "$folder/go"
 
-# The app quits by itself once it has saved the pictures.
 for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
 if kill -0 "$pid" 2>/dev/null; then
   kill "$pid" || true

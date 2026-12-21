@@ -2,10 +2,8 @@ package app.phonesync
 
 import android.content.Context
 
-/** The PC this phone is paired with, and the key that proves it. */
 data class Pc(val host: String, val port: Int, val key: String)
 
-/** Kept in the app's private preferences. */
 object PcStore {
     private fun prefs(context: Context) = context.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
 
@@ -24,10 +22,6 @@ object PcStore {
 private val ADDRESS = Regex("""\d{1,3}(\.\d{1,3}){3}""")
 private val KEY = Regex("[0-9a-f]{32}")
 
-/**
- * Reads the link in the PC's QR code, `phonesync://pair?h=<IPv4 address>:<port>&k=<32 hex characters>`.
- * Returns null for anything else.
- */
 fun parsePairingLink(link: String): Pc? {
     val prefix = "phonesync://pair?"
     if (!link.startsWith(prefix)) return null

@@ -12,7 +12,6 @@ import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Says which phone this is, what it shares (so the PC can hide the menus for what is off) and how it is doing. */
 fun helloEvent(context: Context): JSONObject {
     val hello = JSONObject()
         .put("type", "hello")
@@ -21,9 +20,7 @@ fun helloEvent(context: Context): JSONObject {
             .put("notifications", Share.get(context, Share.NOTIFICATIONS))
             .put("calls", Share.get(context, Share.CALLS))
             .put("clipboard", Share.get(context, Share.CLIPBOARD)))
-    // Tells the PC not to expect a check-in every 30 seconds, so a quiet phone is not a gone one.
     if (!Share.alwaysOn(context)) hello.put("mode", "on_trigger")
-    // Paused means nothing about the phone goes to the PC but the fact that it is paused.
     if (Share.paused(context)) return hello.put("paused", true)
     hello.put("network", networkKind(context))
     val battery = context.getSystemService(BatteryManager::class.java)
@@ -32,10 +29,8 @@ fun helloEvent(context: Context): JSONObject {
     return hello
 }
 
-/** The charge in percent from Android's battery property, or null when the phone does not report one (Android then gives a huge negative number or 0 for "unknown"). */
 fun batteryPercent(raw: Int): Int? = if (raw in 1..100) raw else null
 
-/** What the phone is connected through: wifi, mobile, ethernet, other, or none. */
 fun networkKind(context: Context): String {
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return "none"
     val capabilities = manager.getNetworkCapabilities(manager.activeNetwork ?: return "none") ?: return "none"
@@ -65,11 +60,6 @@ fun notificationJson(context: Context, sbn: StatusBarNotification): JSONObject {
         .put("time", sbn.postTime)
 }
 
-/**
- * Why a notification is not worth sending to the PC, or null when it should be sent.
- * Group summaries are the "3 new messages" line Android adds on top of the messages it already
- * reported. Ongoing ones are things like a playing track or a running service.
- */
 fun skipReason(context: Context, sbn: StatusBarNotification): String? {
     val flags = sbn.notification.flags
     return when {
@@ -95,10 +85,6 @@ fun notificationsSnapshot(context: Context, active: Array<StatusBarNotification>
     return JSONObject().put("type", "notifications_snapshot").put("notifications", list)
 }
 
-/**
- * The last 50 calls, or null when the call log permission has not been granted. Names come from the
- * contacts when allowed (else from the call log); contact photos found on the way are added to [photos] by number.
- */
 fun callsSnapshot(context: Context, photos: MutableMap<String, Uri> = mutableMapOf()): JSONObject? {
     val list = JSONArray()
     val contacts = HashMap<String, Contacts.Match?>()

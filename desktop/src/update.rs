@@ -1,27 +1,17 @@
-//! Self-update: asks GitHub for the newest "desktop-vX.Y" release, says whether it is newer than this
-//! build, and can download that release's installer and run it silently (see `install`).
-//!
-//! HTTPS is done by curl.exe, which ships with Windows 10 (1803) and later, so no TLS code or
-//! crate is needed here.
-
 use crate::json;
 use std::process::Command;
 
 const RELEASES_URL: &str = "https://api.github.com/repos/aaronburt/phone-sync/releases?per_page=50";
 const TAG_PREFIX: &str = "desktop-v";
-/// The installer is only ever downloaded from this repository's releases.
 const DOWNLOAD_PREFIX: &str = "https://github.com/aaronburt/phone-sync/releases/download/";
 
-/// Major.Minor, as CI numbers releases (see .github/scripts/next-version.sh).
 pub type Version = (u32, u32);
 
 pub enum Check {
     UpToDate,
-    /// `url` is the release page; `installer` is the setup program's download, when the release has one.
     Newer { version: Version, url: String, installer: Option<String> },
 }
 
-/// This build's version. CI writes "<major>.<minor>.0" into Cargo.toml; a local build says 0.1.0.
 pub fn current() -> Version {
     parse_version(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0))
 }
@@ -30,7 +20,6 @@ pub fn show(v: Version) -> String {
     format!("{}.{}", v.0, v.1)
 }
 
-/// "1.2" or "1.2.0" -> (1, 2).
 fn parse_version(s: &str) -> Option<Version> {
     let mut parts = s.split('.');
     let major = parts.next()?.parse().ok()?;
@@ -38,7 +27,6 @@ fn parse_version(s: &str) -> Option<Version> {
     Some((major, minor))
 }
 
-/// Fetches the release list and compares it with this build. Blocks, so call it off the UI thread.
 pub fn check() -> Result<Check, String> {
     let body = fetch(RELEASES_URL)?;
     newest(&body, current())
@@ -50,7 +38,7 @@ fn fetch(url: &str) -> Result<String, String> {
         .args(["--user-agent", "phonesync", "--header", "Accept: application/vnd.github+json"])
         .arg(url);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000); // no console window
+    std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000);
     let out = curl.output().map_err(|e| format!("could not run curl: {e}"))?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
@@ -59,7 +47,6 @@ fn fetch(url: &str) -> Result<String, String> {
     String::from_utf8(out.stdout).map_err(|_| "GitHub sent something that is not text".to_string())
 }
 
-/// Picks the highest "desktop-vX.Y" release from GitHub's release list.
 fn newest(releases_json: &str, current: Version) -> Result<Check, String> {
     let list = json::parse(releases_json)?;
     let releases = list.as_array().ok_or("GitHub's answer was not a list of releases")?;
@@ -78,7 +65,6 @@ fn newest(releases_json: &str, current: Version) -> Result<Check, String> {
     }
 }
 
-/// The download address of the "phonesync-setup-vX.Y-windows-x64.exe" asset, if the release has it.
 fn installer_url(release: &json::Value) -> Option<String> {
     let assets = release.get("assets")?.as_array()?;
     let asset = assets.iter().find(|a| {
@@ -88,9 +74,6 @@ fn installer_url(release: &json::Value) -> Option<String> {
     Some(asset.str_field("browser_download_url")).filter(|url| url.starts_with(DOWNLOAD_PREFIX))
 }
 
-/// Downloads the installer and starts it silently. It closes this program, replaces the files, and
-/// starts the new version (`/RELAUNCH=1`, see phonesync.iss). The caller should quit right after this
-/// returns Ok. Blocks while downloading, so call it off the UI thread.
 pub fn install(installer_url: &str) -> Result<(), String> {
     if !installer_url.starts_with(DOWNLOAD_PREFIX) {
         return Err("the download address is not on GitHub".into());
@@ -102,7 +85,7 @@ pub fn install(installer_url: &str) -> Result<(), String> {
         .arg(&setup)
         .arg(installer_url);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000); // no console window
+    std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000);
     let out = curl.output().map_err(|e| format!("could not run curl: {e}"))?;
     if !out.status.success() {
         return Err(format!("download failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
@@ -114,9 +97,7 @@ pub fn install(installer_url: &str) -> Result<(), String> {
         .map_err(|e| format!("could not start the installer: {e}"))
 }
 
-/// Opens a web page in the default browser.
 pub fn open(url: &str) {
-    // Only ever called with a github.com page from the release list.
     let _ = if cfg!(windows) { Command::new("explorer").arg(url).spawn() } else { Command::new("xdg-open").arg(url).spawn() };
 }
 
@@ -162,7 +143,6 @@ mod tests {
             installer.as_deref(),
             Some("https://github.com/aaronburt/phone-sync/releases/download/desktop-v1.10/phonesync-setup-v1.10-windows-x64.exe")
         );
-        // A release without the asset still reports the update, just with no installer to run.
         let Check::Newer { installer, .. } = newest(r#"[{"tag_name":"desktop-v1.3","html_url":"u"}]"#, (1, 2)).unwrap() else { panic!() };
         assert_eq!(installer, None);
     }

@@ -18,7 +18,6 @@ import android.widget.ListView
 import android.widget.Switch
 import android.widget.TextView
 
-/** Lists the apps on the phone with a switch each: whether their notifications go to the PC. */
 class AppsActivity : Activity() {
     private class AppRow(val packageName: String, val label: String)
 
@@ -68,7 +67,6 @@ class AppsActivity : Activity() {
         setContentView(column)
     }
 
-    /** Leaving the screen sends the PC the notifications that are showing now, without the apps just turned off. */
     override fun onPause() {
         if (changed) {
             changed = false
@@ -77,7 +75,7 @@ class AppsActivity : Activity() {
         super.onPause()
     }
 
-    @Suppress("DEPRECATION") // the replacement needs Android 13
+    @Suppress("DEPRECATION")
     private fun launchableApps(): List<AppRow> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
