@@ -10,8 +10,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * The clipboard, both ways. The PC's text arrives by asking the PC every few seconds (the PC never
- * connects to the phone). Going to the PC, text has to be handed over by the user (the Share menu, or the
+ * The clipboard, both ways. The PC's text arrives by asking the PC: every few seconds in Always On, else
+ * when the screen comes on (the PC never connects to the phone). Going to the PC, text has to be handed over by the user (the Share menu, or the
  * button in the app), because Android does not let an app in the background read the clipboard.
  */
 object Clipboard {
@@ -27,11 +27,11 @@ object Clipboard {
     /** Asks the PC if it has new clipboard text, and puts it on this phone's clipboard. */
     fun poll(context: Context) {
         val pc = PcStore.get(context) ?: return
-        Sender.background { fetch(context, pc) }
+        Sender.background(context) { fetch(context, pc) }
     }
 
     /** Next time the PC is asked, its current text counts as old. */
-    fun reset() = Sender.background { seen = null }
+    fun reset(context: Context) = Sender.background(context) { seen = null }
 
     private fun fetch(context: Context, pc: Pc) {
         var connection: HttpURLConnection? = null

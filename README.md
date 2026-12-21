@@ -21,7 +21,8 @@ post fake events. Use it only on a network you trust. HTTPS is planned next (see
 - **Start with Windows**: a switch in Settings, and a checkbox in the installer. Started this way, only the tray icon shows.
 - **Phone status**: battery, charging and Wi-Fi/mobile data show in the sidebar.
 - **Per-app filter** on the phone: Choose apps turns off the apps whose notifications should not be sent.
-- **Clipboard**, off until both sides turn it on. Text copied on the PC lands on the phone's clipboard within a few seconds (the phone asks the PC every 3 seconds while this is on). Android does not let an app read the clipboard in the background, so the other way is by hand: Share > PhoneSync, or the Send clipboard button in the app, and it lands on the PC's clipboard.
+- **Two battery modes** on the phone. **On trigger** (the default) sends when a notification or call arrives and when the screen comes on, and lets the phone sleep in between; the PC shows "Last seen ..." while it is quiet. **Always On (Power Hungry)** checks in every 30 seconds and holds the phone awake to do it.
+- **Clipboard**, off until both sides turn it on. Text copied on the PC lands on the phone's clipboard within a few seconds in Always On (the phone asks the PC every 3 seconds), or when you next turn the screen on in On trigger. Android does not let an app read the clipboard in the background, so the other way is by hand: Share > PhoneSync, or the Send clipboard button in the app, and it lands on the PC's clipboard.
 
 ## Run the desktop app
 
@@ -50,11 +51,11 @@ Install the APK, then in the app:
 
 ## Wire format
 
-Phone to PC: `POST /events` with `Authorization: Bearer <key>`, `Content-Length` body, JSON `{"events": [ ... ]}`. PC replies 204 (ok), 400 (unreadable) or 401 (missing or wrong key).
+Phone to PC: `POST /events` with `Authorization: Bearer <key>`, `Content-Length` body, JSON `{"events": [ ... ]}`. PC replies 204 (ok, with `X-PC-Run`, a number that changes when the PC app restarts, so the phone knows to send everything again), 400 (unreadable) or 401 (missing or wrong key).
 
 | type | fields |
 | --- | --- |
-| `hello` | `phone`, `share` (`notifications`, `calls`, `clipboard`: booleans), `battery` (percent), `charging` (boolean), `network` (`wifi`, `mobile`, `ethernet`, `other`, `none`), `paused` (boolean, only sent when true: the phone's master switch is on, so every `share` flag is false and `battery`/`network` are left out). Sent every 30 seconds |
+| `hello` | `phone`, `share` (`notifications`, `calls`, `clipboard`: booleans), `battery` (percent), `charging` (boolean), `network` (`wifi`, `mobile`, `ethernet`, `other`, `none`), `paused` (boolean, only sent when true: the phone's master switch is on, so every `share` flag is false and `battery`/`network` are left out), `mode` (`on_trigger`, or absent for Always On). Sent every 30 seconds in Always On, else when the screen or app comes on |
 | `notifications_snapshot` | `notifications`: list of the objects below, without `type` |
 | `notification_posted` | `key`, `package`, `app`, `title`, `text`, `time` (ms since epoch) |
 | `notification_removed` | `key` |

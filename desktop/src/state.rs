@@ -11,7 +11,8 @@ const MAX_PHOTOS: usize = 200;
 /// The longest clipboard text taken from the phone or offered to it, in bytes.
 pub const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
 const MAX_ICON_SIDE: usize = 128;
-/// The phone is shown as disconnected when nothing arrived from it within this time. It says hello every 30 seconds.
+/// The phone is shown as connected when something arrived from it within this time. In its Always On mode it
+/// says hello every 30 seconds; on trigger it is quiet until something happens, see [`State::reachable`].
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +68,8 @@ pub struct State {
     pub paired: bool,
     pub hides_notifications: bool,
     pub hides_calls: bool,
+    /// The phone's hello says it only sends when something happens, so silence does not mean it is gone.
+    pub on_trigger: bool,
     /// The phone's hello says sharing is paused (its master switch). Everything is hidden then.
     pub paused: bool,
     /// Battery charge in percent, and whether it is charging, as of the last hello. Older phones send neither.
@@ -86,6 +89,12 @@ pub struct State {
 impl State {
     pub fn connected(&self) -> bool {
         self.last_seen.is_some_and(|t| t.elapsed() < HELLO_TIMEOUT)
+    }
+
+    /// Whether it makes sense to treat the phone as there: just heard from, or heard from at all and only
+    /// sending on trigger. Its details stay on screen, and the PC's clipboard is kept ready for it.
+    pub fn reachable(&self) -> bool {
+        self.connected() || (self.on_trigger && self.last_seen.is_some())
     }
 
     /// Applies one request body: `{"events": [...]}`. Nothing changes if the
@@ -113,6 +122,7 @@ impl State {
                 self.paused = e.get("paused").and_then(Value::as_bool).unwrap_or(false);
                 self.battery = e.get("battery").and_then(Value::as_f64).map(|p| (p as i64, e.get("charging").and_then(Value::as_bool).unwrap_or(false)));
                 self.network = e.str_field("network");
+                self.on_trigger = e.str_field("mode") == "on_trigger";
                 self.phone_shares_clipboard = share.and_then(|s| s.get("clipboard")).and_then(Value::as_bool).unwrap_or(false);
             }
             "notifications_snapshot" => {
@@ -279,6 +289,22 @@ mod tests {
         let mut s = State::default();
         s.apply(&events(r#"{"type":"calls_snapshot","calls":[]}"#)).unwrap();
         assert!(s.connected());
+    }
+
+    #[test]
+    fn a_quiet_phone_on_trigger_stays_reachable_but_not_connected() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"hello","phone":"P","mode":"on_trigger"}"#)).unwrap();
+        assert!(s.on_trigger && s.connected() && s.reachable());
+        let long_ago = Instant::now().checked_sub(HELLO_TIMEOUT * 2);
+        // A machine that has only just started cannot express a time that far back.
+        let Some(long_ago) = long_ago else { return };
+        s.last_seen = Some(long_ago);
+        assert!(!s.connected() && s.reachable());
+        // An Always On hello (no mode) goes back to expecting one every 30 seconds.
+        s.apply(&events(r#"{"type":"hello","phone":"P"}"#)).unwrap();
+        s.last_seen = Some(long_ago);
+        assert!(!s.on_trigger && !s.reachable());
     }
 
     #[test]

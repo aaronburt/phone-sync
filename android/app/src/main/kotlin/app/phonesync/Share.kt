@@ -13,6 +13,7 @@ object Share {
     const val CONTACTS = "share_contacts"
     const val CLIPBOARD = "share_clipboard"
     private const val PAUSED = "paused"
+    private const val ALWAYS_ON = "always_on"
 
     /** Set by the screen while it is visible, so the pause switch follows the one in the notification. */
     @Volatile
@@ -28,6 +29,22 @@ object Share {
 
     fun set(context: Context, name: String, on: Boolean) {
         prefs(context).edit().putBoolean(name, on).apply()
+    }
+
+    /**
+     * How the phone stays in touch. Off (the default, "On trigger"): it sends when a notification or call arrives
+     * and when the screen comes on, and sleeps the rest of the time. On ("Always On"): it is held awake to check in
+     * every 30 seconds, which uses much more battery.
+     */
+    fun alwaysOn(context: Context): Boolean = prefs(context).getBoolean(ALWAYS_ON, false)
+
+    /** Changes the mode, restarts the background service in it and tells the PC. */
+    fun setAlwaysOn(context: Context, on: Boolean) {
+        if (on == alwaysOn(context)) return
+        prefs(context).edit().putBoolean(ALWAYS_ON, on).apply()
+        SyncLog.add(if (on) "mode: Always On" else "mode: on trigger")
+        KeepAlive.applyMode(context)
+        SyncService.instance?.resync()
     }
 
     fun paused(context: Context): Boolean = prefs(context).getBoolean(PAUSED, false)

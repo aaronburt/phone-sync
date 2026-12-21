@@ -19,6 +19,7 @@ import android.widget.Button
 import android.widget.Switch
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.RadioButton
 import android.widget.TextView
 import android.widget.Toast
 
@@ -33,6 +34,8 @@ class MainActivity : Activity() {
     private lateinit var callSwitch: Switch
     private lateinit var contactSwitch: Switch
     private lateinit var clipboardSwitch: Switch
+    private lateinit var triggerChoice: RadioButton
+    private lateinit var alwaysChoice: RadioButton
     private lateinit var appsSummary: TextView
     private lateinit var updateStatus: TextView
     private lateinit var updateButton: Button
@@ -113,6 +116,14 @@ class MainActivity : Activity() {
             ui.row(R.drawable.ic_send, getString(R.string.clipboard_send_button), null, iconTint = c.accent, titleColor = c.accent) { sendClipboard() },
         ))
 
+        triggerChoice = RadioButton(this).apply { isClickable = false }
+        alwaysChoice = RadioButton(this).apply { isClickable = false }
+        column.addView(ui.label(getString(R.string.section_mode)))
+        column.addView(ui.card(
+            ui.row(null, getString(R.string.mode_trigger_title), getString(R.string.mode_trigger_help), triggerChoice) { chooseMode(false) },
+            ui.row(null, getString(R.string.mode_always_title), getString(R.string.mode_always_help), alwaysChoice) { chooseMode(true) },
+        ))
+
         updateButton = ui.pill(getString(R.string.update_check_button)) { checkForUpdate() }
         val updateRow = ui.row(R.drawable.ic_update, getString(R.string.updates_title), getString(R.string.version_label, versionName()), updateButton)
         updateStatus = ui.help(updateRow)
@@ -145,6 +156,7 @@ class MainActivity : Activity() {
         Share.onPauseChange = { runOnUiThread { refresh() } }
         KeepAlive.onConnectionChange = { runOnUiThread { refresh() } }
         KeepAlive.start(this) // the app is on screen, so Android allows it even if the service was stopped
+        KeepAlive.checkIn(this) // so the status at the top is current
         refresh()
     }
 
@@ -158,6 +170,11 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         refresh()
         SyncService.instance?.resync()
+    }
+
+    private fun chooseMode(alwaysOn: Boolean) {
+        Share.setAlwaysOn(this, alwaysOn)
+        refresh()
     }
 
     /** The app is sideloaded, so the Play Store rule that lint cites does not apply. */
@@ -180,6 +197,8 @@ class MainActivity : Activity() {
         callSwitch.isChecked = Share.stored(this, Share.CALLS) && callLogAccess()
         contactSwitch.isChecked = Share.stored(this, Share.CONTACTS) && Contacts.granted(this)
         clipboardSwitch.isChecked = Share.stored(this, Share.CLIPBOARD)
+        triggerChoice.isChecked = !Share.alwaysOn(this)
+        alwaysChoice.isChecked = Share.alwaysOn(this)
         val turnedOff = Apps.blocked(this).size
         appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else resources.getQuantityString(R.plurals.apps_summary_some, turnedOff, turnedOff)
         refreshing = false
