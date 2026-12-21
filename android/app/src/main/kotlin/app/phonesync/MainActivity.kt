@@ -157,6 +157,7 @@ class MainActivity : Activity() {
         KeepAlive.onConnectionChange = { runOnUiThread { refresh() } }
         KeepAlive.start(this) // the app is on screen, so Android allows it even if the service was stopped
         KeepAlive.checkIn(this) // so the status at the top is current
+        Push.start(this)
         refresh()
     }
 

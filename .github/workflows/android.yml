@@ -57,24 +57,43 @@ jobs:
             echo "::warning::No signing key set: this APK can't be installed over a release APK"
           fi
 
-      - name: Test, lint, and build the APK
+      - name: Load the Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/src/fcm/google-services.json
+          else
+            echo "::warning::No GOOGLE_SERVICES_JSON secret: the FCM APK is built but not published"
+          fi
+
+      - name: Test, lint, and build the APKs
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           major=${VERSION%%.*}
           minor=${VERSION#*.}
-          gradle -p android testDebugUnitTest lintDebug assembleDebug \
+          gradle -p android \
+            testStandardDebugUnitTest testFcmDebugUnitTest \
+            lintStandardDebug lintFcmDebug \
+            assembleStandardDebug assembleFcmDebug \
             -PappVersionName="$VERSION" \
             -PappVersionCode="$((major * 1000 + minor))"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "phonesync-android-v$VERSION.apk"
-          # Say which key signed it, so a missing or wrong key shows up in the log.
+          apks=android/app/build/outputs/apk
+          cp "$apks/standard/debug/app-standard-debug.apk" "phonesync-android-v$VERSION.apk"
+          if [ -f android/app/src/fcm/google-services.json ]; then
+            cp "$apks/fcm/debug/app-fcm-debug.apk" "phonesync-fcm-android-v$VERSION.apk"
+          fi
+          # Say which key signed them, so a missing or wrong key shows up in the log.
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1) # the runner has several versions
-          "$apksigner" verify --print-certs "phonesync-android-v$VERSION.apk" | grep "SHA-256"
+          for apk in phonesync-*.apk; do
+            "$apksigner" verify --print-certs "$apk" | grep "SHA-256"
+          done
 
       - uses: actions/upload-artifact@v7
         with:
           name: android
-          path: phonesync-android-v*.apk
+          path: phonesync-*.apk
 
   release:
     needs: build

@@ -28,6 +28,11 @@ android {
             }
         }
     }
+    flavorDimensions += "push"
+    productFlavors {
+        create("standard") { dimension = "push" }
+        create("fcm") { dimension = "push" }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -45,7 +50,14 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    "fcmImplementation"(platform("com.google.firebase:firebase-bom:35.3.0"))
+    "fcmImplementation"("com.google.firebase:firebase-messaging")
 }
 
-// No runtime dependencies: the app uses only the Android SDK (and the Kotlin standard library
-// that the Kotlin plugin adds). JUnit is used for JVM unit tests only.
+if (file("src/fcm/google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+    tasks.matching { it.name.startsWith("processStandard") && it.name.endsWith("GoogleServices") }.configureEach { enabled = false }
+}
+
+// The standard build has no runtime dependencies: only the Android SDK (and the Kotlin standard library
+// that the Kotlin plugin adds). The fcm build adds Firebase Cloud Messaging. JUnit is used for JVM unit tests only.
