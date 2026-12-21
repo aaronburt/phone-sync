@@ -8,7 +8,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "app.phonesync"
+        applicationId = "uk.co.aaronburt.phonesync"
         minSdk = 26
         targetSdk = 35
         // CI passes the real numbers (see .github/workflows/android.yml).
