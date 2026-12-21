@@ -6,16 +6,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- The background service that keeps the phone connected while the screen is off (see KeepAlive). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Lets the app ask for "Unrestricted" battery use, without which Android can still pause it. The app is sideloaded, not on Play. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:ignore="BatteryLife" />
 
-    <!-- Lets the app's own "Install update" button hand the new APK to Android. The app is sideloaded, not on Play. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
@@ -25,7 +22,6 @@
         </intent>
     </queries>
 
-    <!-- v1 sends plain HTTP to a PC on the local network, so cleartext must be allowed. -->
     <application
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -40,7 +36,6 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- The PC's QR code holds a phonesync://pair link, which the camera opens here. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -49,7 +44,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Share > PhoneSync sends text to the PC's clipboard. -->
         <activity
             android:name=".ShareActivity"
             android:exported="true"

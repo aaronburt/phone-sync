@@ -6,16 +6,10 @@ import android.graphics.Canvas
 import android.util.Base64
 import org.json.JSONObject
 
-/**
- * App icons for the PC. Each one goes once per app, as a 64 x 64 picture of raw RGBA pixels
- * (straight alpha, base64), so the PC needs no image decoder. After a failed send the PC may have
- * lost them (it was closed), so [forget] makes every icon go again with the next notifications.
- */
 object Icons {
     private const val SIDE = 64
     private val sent = HashSet<String>()
 
-    /** `app_icon` events for the packages whose icon the PC has not been sent yet. */
     fun eventsFor(context: Context, packages: Collection<String>): List<JSONObject> {
         val fresh = synchronized(sent) { packages.filter { sent.add(it) } }
         return fresh.mapNotNull { iconEvent(context, it) }
@@ -36,10 +30,9 @@ object Icons {
             .put("size", SIDE)
             .put("rgba", Base64.encodeToString(toRgba(pixels), Base64.NO_WRAP))
     } catch (e: Exception) {
-        null // an app that has gone, or an icon that cannot be drawn: the PC shows a letter instead
+        null
     }
 
-    /** Android's ARGB colour ints as bytes in the order R, G, B, A. */
     fun toRgba(argb: IntArray): ByteArray {
         val out = ByteArray(argb.size * 4)
         for ((i, c) in argb.withIndex()) {

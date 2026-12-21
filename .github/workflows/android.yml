@@ -8,7 +8,6 @@ on:
     paths: ['android/**', '.github/workflows/android.yml', '.github/scripts/next-version.sh']
   workflow_dispatch:
 
-# One run at a time per branch, so two runs can't pick the same version number.
 concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: false
@@ -24,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # all tags, to find the last android-v* tag
+          fetch-depth: 0
 
       - id: version
         run: echo "version=$(.github/scripts/next-version.sh android)" >> "$GITHUB_OUTPUT"
@@ -38,8 +37,6 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      # The fixed release key (see android/app/build.gradle.kts). Pull requests from forks get no secrets
-      # and are built with the debug key instead.
       - name: Load the signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -47,8 +44,7 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/phonesync.jks"
-            password=$(printf %s "$KEYSTORE_PASSWORD" | tr -d '\r\n') # a pasted secret can end in a line break
-            # Fails here, with a clear message, if the secrets don't open the keystore.
+            password=$(printf %s "$KEYSTORE_PASSWORD" | tr -d '\r\n')
             keytool -list -keystore "$RUNNER_TEMP/phonesync.jks" -storepass "$password" -alias phonesync
             echo "::add-mask::$password"
             echo "SIGNING_KEYSTORE=$RUNNER_TEMP/phonesync.jks" >> "$GITHUB_ENV"
@@ -84,8 +80,7 @@ jobs:
           if [ -f android/app/src/fcm/google-services.json ]; then
             cp "$apks/fcm/debug/app-fcm-debug.apk" "phonesync-fcm-android-v$VERSION.apk"
           fi
-          # Say which key signed them, so a missing or wrong key shows up in the log.
-          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1) # the runner has several versions
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           for apk in phonesync-*.apk; do
             "$apksigner" verify --print-certs "$apk" | grep "SHA-256"
           done

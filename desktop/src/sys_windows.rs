@@ -1,11 +1,7 @@
-//! The parts that talk to Windows directly: the tray icon and its pop-up notifications, starting
-//! with Windows, and the clipboard. Plain `extern` declarations of the system functions, no crate.
-
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::OnceLock;
 
-/// What the user chose from the tray icon.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TrayAction {
     Open,
@@ -126,9 +122,7 @@ const WM_ENDSESSION: u32 = 0x16;
 const WM_LBUTTONUP: u32 = 0x202;
 const WM_RBUTTONUP: u32 = 0x205;
 const WM_NULL: u32 = 0;
-/// The tray icon sends this to our window, with the mouse message or `NIN_BALLOONUSERCLICK` in `lparam`.
 const WM_TRAY: u32 = 0x8001;
-/// A second copy of the program sends this to the first, which then shows its window.
 const WM_OPEN: u32 = 0x8002;
 const NIN_BALLOONUSERCLICK: isize = 0x405;
 const NIM_ADD: u32 = 0;
@@ -147,7 +141,6 @@ const IMAGE_ICON: u32 = 1;
 const SM_CXSMICON: i32 = 49;
 const SM_CYSMICON: i32 = 50;
 const IDI_APPLICATION: usize = 32512;
-/// The number the icon group has in the exe (see build.rs).
 const ICON_RESOURCE: usize = 1;
 const MENU_OPEN: usize = 1;
 const MENU_AUTOSTART: usize = 2;
@@ -162,7 +155,6 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Copies `text` into a fixed buffer as UTF-16, cut to fit and ended with a zero.
 fn fill<const N: usize>(text: &str) -> [u16; N] {
     let mut out = [0u16; N];
     for (slot, unit) in out.iter_mut().take(N - 1).zip(text.encode_utf16()) {
@@ -172,7 +164,6 @@ fn fill<const N: usize>(text: &str) -> [u16; N] {
 }
 
 fn icon_data(flags: u32) -> NotifyIconData {
-    // SAFETY: every field of the structure is a number, an array of numbers or a handle, for which all zeros is a valid value.
     let mut data: NotifyIconData = unsafe { std::mem::zeroed() };
     data.size = std::mem::size_of::<NotifyIconData>() as u32;
     data.hwnd = WINDOW.load(Ordering::SeqCst);
@@ -186,13 +177,10 @@ fn add_icon() {
     data.callback_message = WM_TRAY;
     data.icon = ICON.load(Ordering::SeqCst);
     data.tip = fill("PhoneSync");
-    // SAFETY: `data` is a complete NOTIFYICONDATAW and its window handle is ours.
     unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
 }
 
-/// The program's icon at the size the tray uses, or the plain application icon when the exe has none (a build for another system).
 fn load_icon() -> Handle {
-    // SAFETY: the calls only read their arguments; a resource number is passed as a pointer value, which is how Windows wants it.
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
         let icon = LoadImageW(instance, ICON_RESOURCE as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
@@ -219,17 +207,15 @@ unsafe extern "system" fn window_proc(hwnd: Handle, message: u32, wparam: usize,
             _ => {}
         },
         WM_OPEN => act(TrayAction::Open),
-        // The installer closing the program for an upgrade, or Windows shutting down.
         WM_CLOSE => act(TrayAction::Quit),
         WM_ENDSESSION if wparam != 0 => act(TrayAction::Quit),
-        m if m == TASKBAR_CREATED.load(Ordering::SeqCst) => add_icon(), // Explorer restarted and lost our icon
+        m if m == TASKBAR_CREATED.load(Ordering::SeqCst) => add_icon(),
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }
     0
 }
 
 fn show_menu(hwnd: Handle) {
-    // SAFETY: a standard pop-up menu made, shown and destroyed on this thread, with strings that outlive the calls.
     unsafe {
         let menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, MENU_OPEN, wide("Open PhoneSync").as_ptr());
@@ -238,7 +224,7 @@ fn show_menu(hwnd: Handle) {
         AppendMenuW(menu, MF_STRING, MENU_QUIT, wide("Quit").as_ptr());
         let mut at = Point { x: 0, y: 0 };
         GetCursorPos(&mut at);
-        SetForegroundWindow(hwnd); // without this the menu does not close when the user clicks elsewhere
+        SetForegroundWindow(hwnd);
         let chosen = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, at.x, at.y, 0, hwnd, std::ptr::null());
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
@@ -253,26 +239,21 @@ fn show_menu(hwnd: Handle) {
     }
 }
 
-/// If PhoneSync is already running, asks it to show its window and returns true. The caller then exits.
 pub fn wake_running_copy() -> bool {
-    // SAFETY: the class name outlives the call; the handle is only used for a message.
     unsafe {
         let other = FindWindowW(wide(CLASS_NAME).as_ptr(), std::ptr::null());
         other != 0 && PostMessageW(other, WM_OPEN, 0, 0) != 0
     }
 }
 
-/// Puts the icon in the tray and handles its menu on a thread of its own. `on_action` is called from that thread.
 pub fn start_tray(on_action: impl Fn(TrayAction) + Send + Sync + 'static) {
     let _ = ON_ACTION.set(Box::new(on_action));
     std::thread::spawn(|| {
         let class_name = wide(CLASS_NAME);
-        // SAFETY: standard window creation and message loop on one thread; `class` and its strings live as long as the loop.
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
             let class = WndClass { style: 0, proc: window_proc, class_extra: 0, window_extra: 0, instance, icon: 0, cursor: 0, background: 0, menu_name: std::ptr::null(), class_name: class_name.as_ptr() };
             RegisterClassW(&class);
-            // A window that is never shown: it only receives the tray icon's messages.
             let hwnd = CreateWindowExW(0, class_name.as_ptr(), class_name.as_ptr(), 0, 0, 0, 0, 0, 0, 0, instance, std::ptr::null());
             WINDOW.store(hwnd, Ordering::SeqCst);
             ICON.store(load_icon(), Ordering::SeqCst);
@@ -287,20 +268,15 @@ pub fn start_tray(on_action: impl Fn(TrayAction) + Send + Sync + 'static) {
     });
 }
 
-/// Takes the icon out of the tray. Windows would otherwise leave a dead icon until the mouse passes over it.
 pub fn remove_tray() {
     let data = icon_data(0);
-    // SAFETY: `data` is a complete NOTIFYICONDATAW.
     unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
 }
 
-/// A pop-up notification from the tray icon. Windows 10 and 11 show it like any other notification, with
-/// PhoneSync's name and icon. Windows cuts the title at 63 and the text at 255 characters.
 pub fn notify(title: &str, text: &str) {
     let mut data = icon_data(NIF_INFO);
     data.info_title = fill(title);
     data.info = fill(text);
-    // SAFETY: `data` is a complete NOTIFYICONDATAW.
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
@@ -310,20 +286,17 @@ const HKEY_CURRENT_USER: Handle = 0x8000_0001u32 as i32 as isize;
 const REG_SZ: u32 = 1;
 const RRF_RT_REG_SZ: u32 = 2;
 
-/// What goes in the Run key: this program, started without its window. The installer writes the same.
 fn run_command() -> std::io::Result<String> {
     Ok(format!("\"{}\" --background", std::env::current_exe()?.display()))
 }
 
 pub fn autostart_enabled() -> bool {
     let (key, name) = (wide(RUN_KEY), wide(RUN_VALUE));
-    // SAFETY: with no data buffer the call only reports whether the value exists.
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) == 0 }
 }
 
 pub fn set_autostart(on: bool) -> Result<(), String> {
     let (key, name) = (wide(RUN_KEY), wide(RUN_VALUE));
-    // SAFETY: the strings outlive the calls, and the data size is that of the buffer.
     let status = unsafe {
         if on {
             let command = wide(&run_command().map_err(|e| e.to_string())?);
@@ -333,7 +306,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
         }
     };
     match status {
-        0 | 2 => Ok(()), // 2: not there, so already off
+        0 | 2 => Ok(()),
         other => Err(format!("Windows refused (error {other})")),
     }
 }
@@ -341,16 +314,12 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
 const CF_UNICODETEXT: u32 = 13;
 const GMEM_MOVEABLE: u32 = 2;
 
-/// A number that changes whenever anything is put on the clipboard. Reading it does not touch the clipboard's contents.
 pub fn clipboard_sequence() -> u32 {
-    // SAFETY: takes no arguments.
     unsafe { GetClipboardSequenceNumber() }
 }
 
-/// Opens the clipboard, trying again for a moment because another program may have it open.
 fn open_clipboard() -> bool {
     for _ in 0..10 {
-        // SAFETY: no window owns the clipboard while we read or write it, which is allowed.
         if unsafe { OpenClipboard(0) } != 0 {
             return true;
         }
@@ -359,12 +328,10 @@ fn open_clipboard() -> bool {
     false
 }
 
-/// The text on the clipboard, or None when there is none (or something else, like a picture, is on it).
 pub fn clipboard_text() -> Option<String> {
     if !open_clipboard() {
         return None;
     }
-    // SAFETY: the clipboard is open, so the handle stays valid until it is closed; the text is copied out before that, and it ends with a zero as CF_UNICODETEXT requires.
     unsafe {
         let handle = GetClipboardData(CF_UNICODETEXT);
         let mut text = None;
@@ -384,13 +351,11 @@ pub fn clipboard_text() -> Option<String> {
     }
 }
 
-/// Replaces the clipboard's contents with this text. Returns false if Windows would not let us.
 pub fn set_clipboard_text(text: &str) -> bool {
     let units = wide(text);
     if !open_clipboard() {
         return false;
     }
-    // SAFETY: the memory is made to hold exactly `units`; once SetClipboardData succeeds it belongs to Windows, otherwise it is left to leak (a few KB, only on failure).
     unsafe {
         EmptyClipboard();
         let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);

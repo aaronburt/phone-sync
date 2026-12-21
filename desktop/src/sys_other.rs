@@ -1,7 +1,4 @@
-//! The same functions as `sys_windows.rs` for other systems, which only matter for developing the
-//! app. The tray, notifications and starting with the system do nothing here.
-
-#[allow(dead_code)] // only constructed by the Windows tray
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TrayAction {
     Open,
@@ -28,7 +25,6 @@ pub fn set_autostart(_on: bool) -> Result<(), String> {
     Err("only on Windows".into())
 }
 
-/// Without Windows there is no clipboard to watch or fill.
 pub fn clipboard_sequence() -> u32 {
     0
 }
