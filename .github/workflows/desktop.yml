@@ -85,7 +85,7 @@ jobs:
           $data = Join-Path $env:APPDATA 'PhoneSync'
           $key = '0123456789abcdef0123456789abcdef'
           New-Item -ItemType Directory -Force $data | Out-Null
-          Set-Content -NoNewline -Path "$data\key" -Value $key
+          Set-Content -NoNewline -Path "$data\secret" -Value $key
           $app = Join-Path $env:LOCALAPPDATA 'Programs\PhoneSync'
           $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
           foreach ($round in 'install', 'upgrade') {
@@ -106,7 +106,7 @@ jobs:
           Start-Process "$app\unins000.exe" -ArgumentList $silent -Wait
           if (Test-Path "$app\phonesync.exe") { throw 'phonesync.exe is still there after uninstall' }
           if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').PhoneSync) { throw 'the start-with-Windows entry is still there after uninstall' }
-          if ((Get-Content -Raw "$data\key") -ne $key) { throw 'the pairing key did not survive' }
+          if ((Get-Content -Raw "$data\secret") -ne $key) { throw 'the pairing key did not survive' }
 
       - uses: actions/upload-artifact@v7
         with:

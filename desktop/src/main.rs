@@ -5,6 +5,7 @@ mod config;
 mod json;
 mod pairing;
 mod qr;
+mod seal;
 mod server;
 mod shot;
 mod state;
@@ -36,6 +37,7 @@ fn main() {
     let mut error = String::new();
 
     let key_path = pairing::key_path();
+    pairing::forget_old_key();
     let (first_key, first_run) = pairing::load_or_create(&key_path).unwrap_or_else(|e| {
         error = format!("Can't save the pairing key: {e}");
         (pairing::new_key().unwrap_or_default(), true)

@@ -30,11 +30,17 @@ pub fn replace(path: &PathBuf) -> io::Result<String> {
 }
 
 pub fn key_path() -> PathBuf {
-    crate::config::file("key")
+    crate::config::file("secret")
+}
+
+pub fn forget_old_key() {
+    if std::fs::remove_file(crate::config::file("key")).is_ok() {
+        let _ = std::fs::remove_file(crate::config::file("paired"));
+    }
 }
 
 pub fn link(address: Ipv4Addr, port: u16, key: &str) -> String {
-    format!("phonesync://pair?h={address}:{port}&k={key}")
+    format!("phonesync://pair?h={address}:{port}&s={key}")
 }
 
 pub fn lan_address() -> Option<Ipv4Addr> {
@@ -46,24 +52,12 @@ pub fn lan_address() -> Option<Ipv4Addr> {
     }
 }
 
-pub fn matches(key: &str, token: &str) -> bool {
-    if key.is_empty() {
-        return false;
-    }
-    let (a, b) = (key.as_bytes(), token.as_bytes());
-    let mut difference = (a.len() ^ b.len()) as u8;
-    for i in 0..a.len().min(b.len()) {
-        difference |= a[i] ^ b[i];
-    }
-    difference == 0
-}
-
 fn is_key(text: &str) -> bool {
     text.len() == KEY_BYTES * 2 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 #[cfg(windows)]
-fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
+pub fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
     #[link(name = "bcrypt")]
     extern "system" {
         fn BCryptGenRandom(algorithm: *mut core::ffi::c_void, buffer: *mut u8, length: u32, flags: u32) -> i32;
@@ -78,7 +72,7 @@ fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
+pub fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
     use std::io::Read;
     std::fs::File::open("/dev/urandom")?.read_exact(buffer)
 }
@@ -117,17 +111,8 @@ mod tests {
     }
 
     #[test]
-    fn matches_only_the_exact_key() {
-        assert!(matches("abc123", "abc123"));
-        assert!(!matches("abc123", "abc124"));
-        assert!(!matches("abc123", "abc12"));
-        assert!(!matches("abc123", ""));
-        assert!(!matches("", ""));
-    }
-
-    #[test]
     fn the_link_has_the_address_and_key() {
         let link = link("192.168.1.20".parse().unwrap(), 47821, "k");
-        assert_eq!(link, "phonesync://pair?h=192.168.1.20:47821&k=k");
+        assert_eq!(link, "phonesync://pair?h=192.168.1.20:47821&s=k");
     }
 }

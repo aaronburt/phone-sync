@@ -33,7 +33,7 @@ fun parsePairingLink(link: String): Pc? {
     if (address.size != 2) return null
     val host = address[0]
     val port = address[1].toIntOrNull() ?: return null
-    val key = params["k"] ?: return null
+    val key = params["s"] ?: return null
     if (!ADDRESS.matches(host) || port !in 1..65535 || !KEY.matches(key)) return null
     return Pc(host, port, key)
 }

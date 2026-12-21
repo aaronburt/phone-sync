@@ -56,7 +56,7 @@
     <string name="update_allow_install">Allow PhoneSync to install apps, then tap Install update again</string>
     <string name="update_install_failed">Update not installed: %1$s</string>
     <string name="update_failed">Update failed: %1$s</string>
-    <string name="http_warning">The pairing key travels over plain HTTP, so use PhoneSync only on a network you trust.</string>
+    <string name="http_warning">Everything sent to your PC is encrypted with the key from its QR code.</string>
     <string name="section_share">Share with your PC</string>
     <string name="section_app">App</string>
     <string name="status_connected">Connected</string>

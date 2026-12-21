@@ -1,4 +1,5 @@
-use crate::pairing;
+use crate::seal;
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -7,6 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_AGE_MS: u64 = 5 * 60 * 1000;
+
+type Seen = Mutex<HashMap<[u8; seal::NONCE_BYTES], u64>>;
 
 pub type Handler = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
@@ -14,7 +18,7 @@ pub type ClipboardSource = Arc<dyn Fn(Option<i64>) -> (i64, Option<String>) + Se
 
 enum Request {
     Events(String),
-    Clipboard(Option<i64>),
+    Clipboard(Option<i64>, String, Vec<u8>),
 }
 
 pub type Key = Arc<Mutex<String>>;
@@ -25,34 +29,55 @@ fn run_id() -> u128 {
 }
 
 pub fn serve(listener: TcpListener, key: Key, handler: Handler, clipboard: ClipboardSource) {
+    let seen = Arc::new(Seen::default());
     for stream in listener.incoming().flatten() {
-        let (key, handler, clipboard) = (key.clone(), handler.clone(), clipboard.clone());
+        let (key, handler, clipboard, seen) = (key.clone(), handler.clone(), clipboard.clone(), seen.clone());
         std::thread::spawn(move || {
-            let _ = handle(stream, &key, &handler, &clipboard);
+            let _ = handle(stream, &key, &seen, &handler, &clipboard);
         });
     }
 }
 
-fn handle(mut stream: TcpStream, key: &Key, handler: &Handler, clipboard: &ClipboardSource) -> std::io::Result<()> {
+fn handle(mut stream: TcpStream, key: &Key, seen: &Seen, handler: &Handler, clipboard: &ClipboardSource) -> std::io::Result<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
-    match read_request(&mut stream, key) {
+    match read_request(&mut stream, key, seen) {
         Ok(Request::Events(body)) => {
             let status = if handler(&body).is_ok() { "204 No Content" } else { "400 Bad Request" };
             write!(stream, "HTTP/1.1 {status}\r\nX-PC-Run: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", run_id())
         }
-        Ok(Request::Clipboard(after)) => match clipboard(after) {
-            (id, Some(text)) => {
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nX-Clip-Id: {id}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", text.len())?;
-                stream.write_all(text.as_bytes())
-            }
-            (id, None) => write!(stream, "HTTP/1.1 204 No Content\r\nX-Clip-Id: {id}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-        },
+        Ok(Request::Clipboard(after, key, nonce)) => {
+            let (id, text) = clipboard(after);
+            let plain = match text {
+                Some(text) => format!("{id}\n{text}"),
+                None => id.to_string(),
+            };
+            let Some(body) = seal::seal(&key, &reply_context(&nonce), plain.as_bytes()) else {
+                return write!(stream, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            };
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())?;
+            stream.write_all(&body)
+        }
         Err(status) => write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
     }
 }
 
-fn read_request(stream: &mut TcpStream, key: &Key) -> Result<Request, &'static str> {
+fn reply_context(nonce: &[u8]) -> Vec<u8> {
+    [b"reply ".as_slice(), nonce].concat()
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+fn fresh(seen: &Seen, nonce: [u8; seal::NONCE_BYTES], time: u64) -> bool {
+    let mut seen = seen.lock().unwrap();
+    let now = now_ms();
+    seen.retain(|_, &mut sent| now.abs_diff(sent) <= MAX_AGE_MS);
+    seen.insert(nonce, time).is_none()
+}
+
+fn read_request(stream: &mut TcpStream, key: &Key, seen: &Seen) -> Result<Request, &'static str> {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -72,31 +97,23 @@ fn read_request(stream: &mut TcpStream, key: &Key) -> Result<Request, &'static s
     let head = std::str::from_utf8(&buf[..header_end]).map_err(|_| "400 Bad Request")?;
     let mut lines = head.split("\r\n");
     let request_line = lines.next().unwrap_or("");
-    let clipboard_after = match request_line.strip_prefix("GET /clipboard").and_then(|rest| rest.strip_suffix(" HTTP/1.1")) {
-        Some("") => Some(None),
-        Some(query) => Some(Some(query.strip_prefix("?after=").and_then(|n| n.parse().ok()).ok_or("404 Not Found")?)),
-        None => None,
+    let path = match request_line {
+        "POST /events HTTP/1.1" => "/events",
+        "POST /clipboard HTTP/1.1" => "/clipboard",
+        _ => return Err("404 Not Found"),
     };
-    if clipboard_after.is_none() && request_line != "POST /events HTTP/1.1" {
-        return Err("404 Not Found");
-    }
     let mut length: Option<usize> = None;
-    let mut token = "";
+    let mut time: Option<u64> = None;
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
             if name.eq_ignore_ascii_case("content-length") {
                 length = value.trim().parse().ok();
-            } else if name.eq_ignore_ascii_case("authorization") {
-                token = value.trim().strip_prefix("Bearer ").unwrap_or("");
+            } else if name.eq_ignore_ascii_case("x-time") {
+                time = value.trim().parse().ok();
             }
         }
     }
-    if !pairing::matches(&key.lock().unwrap(), token) {
-        return Err("401 Unauthorized");
-    }
-    if let Some(after) = clipboard_after {
-        return Ok(Request::Clipboard(after));
-    }
+    let time = time.ok_or("401 Unauthorized")?;
     let length = length.ok_or("411 Length Required")?;
     if length > MAX_BODY_BYTES {
         return Err("413 Content Too Large");
@@ -111,7 +128,22 @@ fn read_request(stream: &mut TcpStream, key: &Key) -> Result<Request, &'static s
         body.extend_from_slice(&chunk[..n]);
     }
     body.truncate(length);
-    String::from_utf8(body).map(Request::Events).map_err(|_| "400 Bad Request")
+
+    let key = key.lock().unwrap().clone();
+    let plain = seal::open(&key, format!("{path} {time}").as_bytes(), &body).ok_or("401 Unauthorized")?;
+    if now_ms().abs_diff(time) > MAX_AGE_MS {
+        return Err("403 Forbidden");
+    }
+    let nonce: [u8; seal::NONCE_BYTES] = body[..seal::NONCE_BYTES].try_into().map_err(|_| "401 Unauthorized")?;
+    if !fresh(seen, nonce, time) {
+        return Err("401 Unauthorized");
+    }
+    let plain = String::from_utf8(plain).map_err(|_| "400 Bad Request")?;
+    if path == "/events" {
+        return Ok(Request::Events(plain));
+    }
+    let after = if plain.is_empty() { None } else { Some(plain.parse().map_err(|_| "400 Bad Request")?) };
+    Ok(Request::Clipboard(after, key, nonce.to_vec()))
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -143,16 +175,31 @@ mod tests {
         (port, seen)
     }
 
-    fn send(port: u16, request: &[u8]) -> String {
+    fn exchange(port: u16, request: &[u8]) -> (String, Vec<u8>) {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         s.write_all(request).unwrap();
-        let mut reply = String::new();
-        s.read_to_string(&mut reply).unwrap();
-        reply.lines().next().unwrap_or("").to_string()
+        let mut reply = Vec::new();
+        s.read_to_end(&mut reply).unwrap();
+        let end = find(&reply, b"\r\n\r\n").unwrap();
+        let status = String::from_utf8_lossy(&reply[..end]).lines().next().unwrap_or("").to_string();
+        (status, reply[end + 4..].to_vec())
+    }
+
+    fn send(port: u16, request: &[u8]) -> String {
+        exchange(port, request).0
+    }
+
+    fn request(path: &str, time: u64, body: &[u8]) -> Vec<u8> {
+        let head = format!("POST {path} HTTP/1.1\r\nHost: pc\r\nX-Time: {time}\r\nContent-Length: {}\r\n\r\n", body.len());
+        [head.as_bytes(), body].concat()
+    }
+
+    fn sealed(key: &str, path: &str, time: u64, plain: &str) -> Vec<u8> {
+        request(path, time, &seal::seal(key, format!("{path} {time}").as_bytes(), plain.as_bytes()).unwrap())
     }
 
     fn post(body: &str) -> Vec<u8> {
-        format!("POST /events HTTP/1.1\r\nHost: pc\r\nAuthorization: Bearer {KEY}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+        sealed(KEY, "/events", now_ms(), body)
     }
 
     #[test]
@@ -163,37 +210,47 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_missing_or_wrong_key_without_calling_the_handler() {
+    fn refuses_plain_or_wrongly_keyed_requests_without_calling_the_handler() {
         let (port, seen) = start();
-        let no_key = "POST /events HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello";
-        let wrong = format!("POST /events HTTP/1.1\r\nAuthorization: Bearer {}0\r\nContent-Length: 5\r\n\r\nhello", KEY);
-        let not_bearer = format!("POST /events HTTP/1.1\r\nAuthorization: {KEY}\r\nContent-Length: 5\r\n\r\nhello");
-        for request in [no_key.to_string(), wrong, not_bearer] {
-            assert_eq!(send(port, request.as_bytes()), "HTTP/1.1 401 Unauthorized");
+        let now = now_ms();
+        let plain = request("/events", now, b"hello");
+        let bearer = format!("POST /events HTTP/1.1\r\nAuthorization: Bearer {KEY}\r\nContent-Length: 5\r\n\r\nhello").into_bytes();
+        let wrong = sealed("ffffffffffffffffffffffffffffffff", "/events", now, "hello");
+        for refused in [plain, bearer, wrong] {
+            assert_eq!(send(port, &refused), "HTTP/1.1 401 Unauthorized");
         }
         assert!(seen.lock().unwrap().is_empty());
     }
 
-    fn get_clipboard(port: u16, query: &str, key: &str) -> String {
-        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(s, "GET /clipboard{query} HTTP/1.1\r\nAuthorization: Bearer {key}\r\n\r\n").unwrap();
-        let mut reply = String::new();
-        s.read_to_string(&mut reply).unwrap();
-        reply
+    #[test]
+    fn refuses_a_replayed_or_old_request() {
+        let (port, seen) = start();
+        let once = post("hello");
+        assert_eq!(send(port, &once), "HTTP/1.1 204 No Content");
+        assert_eq!(send(port, &once), "HTTP/1.1 401 Unauthorized");
+        let old = sealed(KEY, "/events", now_ms() - MAX_AGE_MS - 1000, "hello");
+        assert_eq!(send(port, &old), "HTTP/1.1 403 Forbidden");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    fn get_clipboard(port: u16, after: &str) -> String {
+        let request = sealed(KEY, "/clipboard", now_ms(), after);
+        let head = find(&request, b"\r\n\r\n").unwrap() + 4;
+        let nonce = &request[head..head + seal::NONCE_BYTES];
+        let (status, body) = exchange(port, &request);
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert!(!body.windows(6).any(|w| w == b"the pc"));
+        String::from_utf8(seal::open(KEY, &reply_context(nonce), &body).unwrap()).unwrap()
     }
 
     #[test]
-    fn serves_the_clipboard_to_a_phone_with_the_key() {
+    fn serves_the_clipboard_encrypted_to_a_phone_with_the_key() {
         let (port, _) = start();
-        let first = get_clipboard(port, "", KEY);
-        assert!(first.starts_with("HTTP/1.1 204 No Content") && first.contains("X-Clip-Id: 7"), "{first}");
-        let news = get_clipboard(port, "?after=3", KEY);
-        assert!(news.starts_with("HTTP/1.1 200 OK") && news.contains("X-Clip-Id: 7") && news.ends_with("\r\n\r\nfrom the pc"), "{news}");
-        let current = get_clipboard(port, "?after=7", KEY);
-        assert!(current.starts_with("HTTP/1.1 204 No Content") && current.contains("X-Clip-Id: 7"), "{current}");
-        assert!(get_clipboard(port, "", "wrong").starts_with("HTTP/1.1 401"));
-        assert!(get_clipboard(port, "?before=3", KEY).starts_with("HTTP/1.1 404"));
-        assert!(get_clipboard(port, "/more", KEY).starts_with("HTTP/1.1 404"));
+        assert_eq!(get_clipboard(port, ""), "7");
+        assert_eq!(get_clipboard(port, "3"), "7\nfrom the pc");
+        assert_eq!(get_clipboard(port, "7"), "7");
+        let wrong = sealed("ffffffffffffffffffffffffffffffff", "/clipboard", now_ms(), "");
+        assert_eq!(send(port, &wrong), "HTTP/1.1 401 Unauthorized");
     }
 
     #[test]
@@ -207,13 +264,13 @@ mod tests {
         let (port, _) = start();
         assert_eq!(send(port, b"GET /events HTTP/1.1\r\n\r\n"), "HTTP/1.1 404 Not Found");
         assert_eq!(send(port, b"POST /other HTTP/1.1\r\nContent-Length: 0\r\n\r\n"), "HTTP/1.1 404 Not Found");
-        assert_eq!(send(port, format!("POST /events HTTP/1.1\r\nAuthorization: Bearer {KEY}\r\n\r\n").as_bytes()), "HTTP/1.1 411 Length Required");
+        assert_eq!(send(port, b"POST /events HTTP/1.1\r\nX-Time: 1\r\n\r\n"), "HTTP/1.1 411 Length Required");
     }
 
     #[test]
     fn refuses_oversized_bodies_without_reading_them() {
         let (port, seen) = start();
-        let req = format!("POST /events HTTP/1.1\r\nAuthorization: Bearer {KEY}\r\nContent-Length: {}\r\n\r\n", MAX_BODY_BYTES + 1);
+        let req = format!("POST /events HTTP/1.1\r\nX-Time: 1\r\nContent-Length: {}\r\n\r\n", MAX_BODY_BYTES + 1);
         assert_eq!(send(port, req.as_bytes()), "HTTP/1.1 413 Content Too Large");
         assert!(seen.lock().unwrap().is_empty());
     }
@@ -222,9 +279,11 @@ mod tests {
     fn reads_a_body_that_arrives_in_pieces() {
         let (port, seen) = start();
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        s.write_all(format!("POST /events HTTP/1.1\r\nauthorization: Bearer {KEY}\r\nContent-Length: 10\r\n\r\nhello").as_bytes()).unwrap();
+        let whole = post("helloworld");
+        let split = whole.len() - 10;
+        s.write_all(&whole[..split]).unwrap();
         std::thread::sleep(Duration::from_millis(100));
-        s.write_all(b"world").unwrap();
+        s.write_all(&whole[split..]).unwrap();
         let mut reply = String::new();
         s.read_to_string(&mut reply).unwrap();
         assert!(reply.starts_with("HTTP/1.1 204"));
