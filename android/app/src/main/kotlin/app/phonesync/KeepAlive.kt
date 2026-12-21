@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
@@ -14,17 +16,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 
-/**
- * Keeps the phone talking to the PC with the screen off and the app closed.
- *
- * Without this the only thing running is the notification listener, and Android lets the CPU sleep under it:
- * the 30 second hello never fires, and the PC calls the phone gone after 90 seconds. A foreground service
- * stops Android from ending the process, and the wake lock keeps the CPU awake for the timers (the lock only
- * works through Doze when battery use is Unrestricted for this app).
- *
- * It is started from the app, at boot, and when notification access connects, and Android restarts it if it
- * is ever killed.
- */
 class KeepAlive : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val lock by lazy {
@@ -33,7 +24,6 @@ class KeepAlive : Service() {
         }
     }
 
-    /** Tells the PC the phone is here, and renews the wake lock, which runs out by itself if this stops. */
     private val helloTick = object : Runnable {
         override fun run() {
             lock.acquire(LOCK_MS)
@@ -42,7 +32,6 @@ class KeepAlive : Service() {
         }
     }
 
-    /** While the clipboard is shared, asks the PC for its clipboard text every few seconds. */
     private val clipboardTick = object : Runnable {
         override fun run() {
             if (Share.get(this@KeepAlive, Share.CLIPBOARD)) Clipboard.poll(this@KeepAlive)
@@ -50,9 +39,14 @@ class KeepAlive : Service() {
         }
     }
 
+    private val screenOn = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = checkIn(context)
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
+        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -62,15 +56,18 @@ class KeepAlive : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        // The button on the notification. Everything is already running, only the pause changes.
         if (intent?.action == ACTION_TOGGLE_PAUSE) {
             Share.setPaused(this, !Share.paused(this))
             return START_STICKY
         }
-        // A second start must not stack up a second pair of timers.
         handler.removeCallbacksAndMessages(null)
-        handler.post(helloTick)
-        handler.post(clipboardTick)
+        if (Share.alwaysOn(this)) {
+            handler.post(helloTick)
+            handler.post(clipboardTick)
+        } else {
+            if (lock.isHeld) lock.release()
+            checkIn(this)
+        }
         SyncLog.add("running in the background")
         return START_STICKY
     }
@@ -79,6 +76,7 @@ class KeepAlive : Service() {
 
     override fun onDestroy() {
         instance = null
+        unregisterReceiver(screenOn)
         handler.removeCallbacksAndMessages(null)
         if (lock.isHeld) lock.release()
         SyncLog.add("stopped running in the background")
@@ -96,16 +94,13 @@ class KeepAlive : Service() {
         @Volatile
         private var instance: KeepAlive? = null
 
-        /** Whether the last thing sent to the PC got through; null until something has been sent. */
         @Volatile
         var connected: Boolean? = null
             private set
 
-        /** Set by the main screen while it is visible, so its status follows. Called from any thread. */
         @Volatile
         var onConnectionChange: (() -> Unit)? = null
 
-        /** Called by the sender after each request, so the notification and the screen say whether the PC is reachable. */
         fun report(ok: Boolean) {
             if (ok == connected) return
             connected = ok
@@ -114,13 +109,21 @@ class KeepAlive : Service() {
             service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(service, ok))
         }
 
-        /** Shows the notification again, for when sharing was paused or resumed. */
         fun refreshNotification() {
             val service = instance ?: return
             service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(service, connected == true))
         }
 
-        /** Does nothing without a paired PC, or when it is already running. Android can refuse (the app is in the background and not allowed to start it). */
+        fun checkIn(context: Context) {
+            if (Share.alwaysOn(context) || PcStore.get(context) == null) return
+            Sender.send(context, helloEvent(context))
+            if (Share.get(context, Share.CLIPBOARD)) Clipboard.poll(context)
+        }
+
+        fun applyMode(context: Context) {
+            if (instance == null) start(context) else context.startForegroundService(Intent(context, KeepAlive::class.java))
+        }
+
         fun start(context: Context) {
             if (instance != null || PcStore.get(context) == null) return
             try {
@@ -143,7 +146,8 @@ class KeepAlive : Service() {
             val text = when {
                 paused -> R.string.keepalive_paused
                 ok -> R.string.keepalive_connected
-                else -> R.string.keepalive_waiting
+                Share.alwaysOn(context) -> R.string.keepalive_waiting
+                else -> R.string.keepalive_unreachable
             }
             return Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)

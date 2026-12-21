@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Prints the next version for one app: "<major>.<minor>".
-#
-# Usage: next-version.sh <android|desktop>   (run inside a checkout that has all tags)
-#
-# The major number is the contents of <app>/MAJOR. The minor number is one more than the highest
-# existing tag "<app>-v<major>.<minor>", or 0 when there is none. So each app counts on its own,
-# and raising MAJOR starts that app again at <major>.0.
 set -euo pipefail
 
 app=${1:?usage: next-version.sh <android|desktop>}

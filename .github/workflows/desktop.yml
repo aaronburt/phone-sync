@@ -8,7 +8,6 @@ on:
     paths: ['desktop/**', '.github/workflows/desktop.yml', '.github/scripts/next-version.sh', '.github/scripts/screenshots.sh']
   workflow_dispatch:
 
-# One run at a time per branch, so two runs can't pick the same version number.
 concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: false
@@ -27,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # all tags, to find the last desktop-v* tag
+          fetch-depth: 0
 
       - id: version
         run: echo "version=$(.github/scripts/next-version.sh desktop)" >> "$GITHUB_OUTPUT"
@@ -38,13 +37,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: sed -i "0,/^version = \".*\"/s//version = \"$VERSION.0\"/" Cargo.toml
 
-      # Keeps the compiled dependencies (slint is most of the time) between runs.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
 
-      # Lint and tests run in the release profile so the dependencies are built once, not once
-      # for debug/tests and again for the release build.
       - name: Lint
         working-directory: desktop
         run: cargo clippy --release --all-targets -- -D warnings
@@ -61,7 +57,6 @@ jobs:
           cargo build --release
           cp target/release/phonesync.exe "../phonesync-desktop-v$VERSION-windows-x64.exe"
 
-      # The exe must carry the app icon (resource group 1, which the tray icon also loads).
       - name: Check the exe has its icon
         shell: pwsh
         run: |
@@ -69,11 +64,10 @@ jobs:
           [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryEx(string file, IntPtr h, uint flags);
           [DllImport("kernel32.dll")] public static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);
           '@
-          $module = [Win.Res]::LoadLibraryEx("$PWD\desktop\target\release\phonesync.exe", [IntPtr]::Zero, 2) # as a data file
+          $module = [Win.Res]::LoadLibraryEx("$PWD\desktop\target\release\phonesync.exe", [IntPtr]::Zero, 2)
           if ($module -eq [IntPtr]::Zero) { throw 'cannot open the exe' }
           if ([Win.Res]::FindResource($module, [IntPtr]1, [IntPtr]14) -eq [IntPtr]::Zero) { throw 'the exe has no icon' }
 
-      # Inno Setup is on the GitHub Windows runners; install it only if that ever changes.
       - name: Build the installer
         shell: pwsh
         env:
@@ -84,7 +78,6 @@ jobs:
           & $iscc "/DAppVersion=$env:VERSION" "/DExe=$PWD\desktop\target\release\phonesync.exe" "/DOut=$PWD" desktop\installer\phonesync.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # Installs, upgrades over that, then uninstalls, and checks that the pairing key outlives all three.
       - name: Test the installer
         shell: pwsh
         run: |
@@ -101,9 +94,8 @@ jobs:
             if (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').PhoneSync) { throw "no start-with-Windows entry after $round" }
             if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\PhoneSync.lnk")) { throw "no Start menu shortcut after $round" }
           }
-          # What the app's "Install update" button does: a silent upgrade that starts the app afterwards.
           if (Get-Process phonesync -ErrorAction SilentlyContinue) { throw 'the app started without /RELAUNCH=1' }
-          Start-Process $setup -ArgumentList ($silent + '/RELAUNCH=1') -Wait
+          (Start-Process $setup -ArgumentList ($silent + '/RELAUNCH=1') -PassThru).WaitForExit()
           $started = $false
           foreach ($try in 1..10) {
             if (Get-Process phonesync -ErrorAction SilentlyContinue) { $started = $true; break }
@@ -123,8 +115,6 @@ jobs:
             phonesync-desktop-v*.exe
             phonesync-setup-v*.exe
 
-  # Takes pictures of each tab, light and dark, with a fake phone. They are for reviewing the look of a
-  # change. A failure here does not stop a release.
   screenshots:
     needs: build
     runs-on: windows-latest

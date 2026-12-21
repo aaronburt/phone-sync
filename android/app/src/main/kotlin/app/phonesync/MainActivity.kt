@@ -19,10 +19,10 @@ import android.widget.Button
 import android.widget.Switch
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.RadioButton
 import android.widget.TextView
 import android.widget.Toast
 
-/** The main screen: whether the PC is reachable, what is shared with it, and updates. The log is on its own screen. */
 class MainActivity : Activity() {
     private lateinit var ui: Ui
     private lateinit var pcStatus: TextView
@@ -33,10 +33,12 @@ class MainActivity : Activity() {
     private lateinit var callSwitch: Switch
     private lateinit var contactSwitch: Switch
     private lateinit var clipboardSwitch: Switch
+    private lateinit var triggerChoice: RadioButton
+    private lateinit var alwaysChoice: RadioButton
     private lateinit var appsSummary: TextView
     private lateinit var updateStatus: TextView
     private lateinit var updateButton: Button
-    private var updatePage: String? = null // set once a newer release is found
+    private var updatePage: String? = null
     private var updateApk: String? = null
     private var refreshing = false
 
@@ -47,7 +49,6 @@ class MainActivity : Activity() {
         val column = LinearLayout(this)
         column.addView(ui.heading(getString(R.string.app_name)))
 
-        // Status: is the PC there, and the pause switch over everything.
         pcStatus = ui.text("", 18f, medium = true).apply { compoundDrawablePadding = ui.dp(8) }
         pcDetail = ui.text("", 13f, muted = true).apply { setPadding(0, ui.dp(2), 0, 0) }
         val badge = ui.icon(R.drawable.ic_pc, c.accent).apply {
@@ -70,7 +71,6 @@ class MainActivity : Activity() {
         pauseSwitch = toggle { on -> Share.setPaused(this, on) }
         column.addView(ui.card(statusLine, ui.switchRow(R.drawable.ic_pause, getString(R.string.pause_title), getString(R.string.pause_help), pauseSwitch)))
 
-        // Only there while Android may stop the app with the screen off.
         batteryStrip = ui.card(
             ui.row(null, getString(R.string.background_restricted), null, ui.text(getString(R.string.background_allow_button), 15f, medium = true).apply { setTextColor(c.warn) }) {
                 allowUnrestrictedBattery()
@@ -99,7 +99,7 @@ class MainActivity : Activity() {
         }
         clipboardSwitch = toggle { on ->
             Share.set(this, Share.CLIPBOARD, on)
-            SyncService.instance?.resync() // the hello tells the PC
+            SyncService.instance?.resync()
         }
         val appsRow = ui.row(R.drawable.ic_apps, getString(R.string.apps_title), "", ui.chevron()) { AppsActivity.open(this) }
         appsSummary = ui.help(appsRow)
@@ -111,6 +111,14 @@ class MainActivity : Activity() {
             ui.switchRow(R.drawable.ic_person, getString(R.string.share_contacts_title), getString(R.string.share_contacts_help), contactSwitch),
             ui.switchRow(R.drawable.ic_clipboard, getString(R.string.share_clipboard_title), getString(R.string.share_clipboard_help), clipboardSwitch),
             ui.row(R.drawable.ic_send, getString(R.string.clipboard_send_button), null, iconTint = c.accent, titleColor = c.accent) { sendClipboard() },
+        ))
+
+        triggerChoice = RadioButton(this).apply { isClickable = false }
+        alwaysChoice = RadioButton(this).apply { isClickable = false }
+        column.addView(ui.label(getString(R.string.section_mode)))
+        column.addView(ui.card(
+            ui.row(null, getString(R.string.mode_trigger_title), getString(R.string.mode_trigger_help), triggerChoice) { chooseMode(false) },
+            ui.row(null, getString(R.string.mode_always_title), getString(R.string.mode_always_help), alwaysChoice) { chooseMode(true) },
         ))
 
         updateButton = ui.pill(getString(R.string.update_check_button)) { checkForUpdate() }
@@ -129,7 +137,6 @@ class MainActivity : Activity() {
 
         setContentView(ui.screen(column))
         if (savedInstanceState == null) askToPair(intent)
-        // The notification that shows the background service is running. Without it the service still runs.
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3)
         }
@@ -144,7 +151,8 @@ class MainActivity : Activity() {
         super.onResume()
         Share.onPauseChange = { runOnUiThread { refresh() } }
         KeepAlive.onConnectionChange = { runOnUiThread { refresh() } }
-        KeepAlive.start(this) // the app is on screen, so Android allows it even if the service was stopped
+        KeepAlive.start(this)
+        KeepAlive.checkIn(this)
         refresh()
     }
 
@@ -160,7 +168,11 @@ class MainActivity : Activity() {
         SyncService.instance?.resync()
     }
 
-    /** The app is sideloaded, so the Play Store rule that lint cites does not apply. */
+    private fun chooseMode(alwaysOn: Boolean) {
+        Share.setAlwaysOn(this, alwaysOn)
+        refresh()
+    }
+
     @SuppressLint("BatteryLife")
     private fun allowUnrestrictedBattery() {
         startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
@@ -175,11 +187,12 @@ class MainActivity : Activity() {
     private fun refresh() {
         refreshing = true
         pauseSwitch.isChecked = Share.paused(this)
-        // The switches show what the user chose; pausing does not flip them, so resuming brings back the same set.
         notificationSwitch.isChecked = Share.stored(this, Share.NOTIFICATIONS) && notificationAccess()
         callSwitch.isChecked = Share.stored(this, Share.CALLS) && callLogAccess()
         contactSwitch.isChecked = Share.stored(this, Share.CONTACTS) && Contacts.granted(this)
         clipboardSwitch.isChecked = Share.stored(this, Share.CLIPBOARD)
+        triggerChoice.isChecked = !Share.alwaysOn(this)
+        alwaysChoice.isChecked = Share.alwaysOn(this)
         val turnedOff = Apps.blocked(this).size
         appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else resources.getQuantityString(R.plurals.apps_summary_some, turnedOff, turnedOff)
         refreshing = false
@@ -188,7 +201,6 @@ class MainActivity : Activity() {
         showStatus()
     }
 
-    /** The top of the screen: not paired, paused, connected, or not reachable, each with its own dot colour. */
     private fun showStatus() {
         val c = ui.c
         val pc = PcStore.get(this)
@@ -209,7 +221,6 @@ class MainActivity : Activity() {
         pcDetail.text = if (pc == null) getString(R.string.pc_not_paired_detail) else getString(R.string.pc_at, pc.host)
     }
 
-    /** Handles the link from the PC's QR code. It asks first, because any app or web page can open such a link. */
     private fun askToPair(intent: Intent?) {
         val link = intent?.data?.toString() ?: return
         intent.data = null
@@ -232,7 +243,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    /** Reading the clipboard is only allowed while the app is on screen, which is why this is a button. */
     private fun sendClipboard() {
         val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
         when {
@@ -248,7 +258,6 @@ class MainActivity : Activity() {
 
     private fun versionName(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
 
-    /** First tap asks GitHub; if there is a newer release, the button then installs it (or opens its page when it has no APK). */
     private fun checkForUpdate() {
         val apk = updateApk
         val page = updatePage
@@ -280,7 +289,6 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    /** Android has to allow this app to install apps first; that is a switch in system settings, so send the user there once. */
     private fun installUpdate(apk: String) {
         if (!packageManager.canRequestPackageInstalls()) {
             Toast.makeText(this, R.string.update_allow_install, Toast.LENGTH_LONG).show()
@@ -297,7 +305,6 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    /** A switch that reports the user's changes, not the ones [refresh] makes. */
     private fun toggle(onChange: (Boolean) -> Unit) = Switch(this).apply {
         setOnCheckedChangeListener { _, on -> if (!refreshing) onChange(on) }
     }

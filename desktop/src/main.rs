@@ -29,7 +29,6 @@ type Shared = Arc<Mutex<State>>;
 type UpdateFound = (String, Option<String>);
 
 fn main() {
-    // Only one copy runs. Starting another (the Start menu, or the installer's "Start PhoneSync") shows the first one's window.
     if std::env::var_os("PHONESYNC_SHOTS").is_none() && sys::wake_running_copy() {
         return;
     }
@@ -37,7 +36,6 @@ fn main() {
     let ui = MainWindow::new().unwrap();
     let mut error = String::new();
 
-    // The pairing key, made on first run and kept in the user's app data.
     let key_path = pairing::key_path();
     let (first_key, first_run) = pairing::load_or_create(&key_path).unwrap_or_else(|e| {
         error = format!("Can't save the pairing key: {e}");
@@ -45,25 +43,21 @@ fn main() {
     });
     let key: server::Key = Arc::new(Mutex::new(first_key));
 
-    // Clipboard sharing is off until the user turns it on. `echo` is the text last put on the clipboard for the phone, so it is not sent back.
     let clipboard_on = Arc::new(AtomicBool::new(config::flag("clipboard", false)));
     let echo = Arc::new(Mutex::new(String::new()));
 
-    // Once a phone has been heard from with the key, the PC remembers that it is paired.
     let paired_path = config::file("paired");
     state.lock().unwrap().paired = paired_path.exists();
 
-    // HTTP server: the phone posts events here.
     match TcpListener::bind(("0.0.0.0", HTTP_PORT)) {
         Ok(listener) => {
             let (state, weak, key) = (state.clone(), ui.as_weak(), key.clone());
             let (clipboard_on, echo) = (clipboard_on.clone(), echo.clone());
-            // The phone asks for the PC's clipboard text with the id of the text it has.
             let source: server::ClipboardSource = {
                 let (state, clipboard_on) = (state.clone(), clipboard_on.clone());
                 Arc::new(move |after| {
                     let mut s = state.lock().unwrap();
-                    s.last_seen = Some(std::time::Instant::now()); // the phone asks every few seconds, so it is there
+                    s.last_seen = Some(std::time::Instant::now());
                     match &s.pc_clipboard {
                         Some((id, text)) if clipboard_on.load(Ordering::SeqCst) => (*id, after.filter(|&seen| seen < *id).map(|_| text.clone())),
                         _ => (0, None),
@@ -78,7 +72,6 @@ fn main() {
                     s.paired = s.paired || s.last_seen.is_some();
                     (s.paired && !was_paired, s.take_toasts(), s.take_phone_clipboard())
                 };
-                // Text the phone sent goes on this PC's clipboard, if the user turned that on.
                 if let Some(text) = from_phone.filter(|_| clipboard_on.load(Ordering::SeqCst)) {
                     *echo.lock().unwrap() = text.clone();
                     if sys::set_clipboard_text(&text) && config::flag("toasts", true) {
@@ -97,7 +90,6 @@ fn main() {
                         *echo.lock().unwrap() = code.to_string();
                         sys::set_clipboard_text(code).then(|| code.to_string())
                     });
-                // Windows notifications, when the user has them on. Three at most at once, so a burst is not a flood.
                 if !toasts.is_empty() && config::flag("toasts", true) {
                     for toast in toasts.iter().take(3) {
                         if let Some(code) = &toast.code {
@@ -131,7 +123,6 @@ fn main() {
         }
     });
 
-    // "Mark all seen": the mark is a time kept in a small file next to the key.
     let seen_path = config::file("missed_seen");
     state.lock().unwrap().missed_seen_ms = std::fs::read_to_string(&seen_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     ui.on_mark_calls_seen({
@@ -156,7 +147,6 @@ fn main() {
             }
         }
     });
-    // Settings: starting with Windows (kept by Windows itself) and Windows notifications (a flag file).
     ui.set_can_autostart(cfg!(windows));
     ui.set_autostart(sys::autostart_enabled());
     ui.on_autostart_toggled({
@@ -203,7 +193,6 @@ fn main() {
             }
         }
     });
-    // Clipboard: the PC's clipboard goes to the phone when it changes (only read while sharing is on and the phone shares too).
     ui.set_clipboard(clipboard_on.load(Ordering::SeqCst));
     ui.on_clipboard_toggled({
         let (clipboard_on, weak) = (clipboard_on.clone(), ui.as_weak());
@@ -228,7 +217,7 @@ fn main() {
             last_sequence.set(sequence);
             let wanted = clipboard_on.load(Ordering::SeqCst) && {
                 let s = state.lock().unwrap();
-                s.connected() && s.phone_shares_clipboard
+                s.reachable() && s.phone_shares_clipboard
             };
             let Some(text) = sys::clipboard_text().filter(|_| wanted) else { return };
             if text.is_empty() || text.len() > state::MAX_CLIPBOARD_BYTES || text == *echo.lock().unwrap() {
@@ -256,7 +245,6 @@ fn main() {
             if let Some(ui) = weak.upgrade() {
                 match pairing::replace(&key_path) {
                     Ok(new_key) => {
-                        // The phone that was paired has the old key, so this PC is not paired any more.
                         let _ = std::fs::remove_file(config::file("paired"));
                         state.lock().unwrap().paired = false;
                         show_pair(&ui, &new_key);
@@ -273,10 +261,7 @@ fn main() {
         show_pair(&ui, &key.lock().unwrap());
     }
 
-    // "Check for updates": looks at GitHub, then the same button installs the new version (or opens
-    // the release page when the release has no installer).
     ui.set_update_status(format!("Version {}", update::show(update::current())).into());
-    // Once a newer version is found: its release page, and its installer when the release has one.
     let pending: Arc<Mutex<Option<UpdateFound>>> = Arc::new(Mutex::new(None));
     ui.on_update_clicked({
         let weak = ui.as_weak();
@@ -291,7 +276,6 @@ fn main() {
                     std::thread::spawn(move || {
                         let result = update::install(&installer);
                         let _ = weak.upgrade_in_event_loop(move |ui| match result {
-                            // The installer closes this program anyway; quitting first lets it replace the files at once.
                             Ok(()) => {
                                 ui.set_update_status("Installing... PhoneSync will restart".into());
                                 let _ = slint::quit_event_loop();
@@ -325,7 +309,6 @@ fn main() {
         }
     });
 
-    // Re-check the connection state and the "x min ago" labels every few seconds.
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(5), {
         let (state, weak) = (state.clone(), ui.as_weak());
@@ -336,7 +319,6 @@ fn main() {
         }
     });
 
-    // The tray icon keeps the program running when its window is closed.
     let tray_ui = Mutex::new(ui.as_weak());
     sys::start_tray(move |action| {
         let weak = tray_ui.lock().unwrap().clone();
@@ -354,9 +336,8 @@ fn main() {
     });
 
     refresh(&ui, &state);
-    let _shots = shot::start_if_requested(&ui); // CI only: see shot.rs
+    let _shots = shot::start_if_requested(&ui);
     let _timers = (&timer, &clipboard_timer);
-    // Started by Windows at sign-in (`--background`), the window stays closed and only the tray icon shows. The first run always shows it, to pair.
     if !(std::env::args().any(|a| a == "--background") && !first_run) {
         ui.show().unwrap();
     }
@@ -364,7 +345,6 @@ fn main() {
     sys::remove_tray();
 }
 
-/// Fills in the Pair a phone tab: this PC's address and the QR code of the pairing link.
 fn show_pair(ui: &MainWindow, key: &str) {
     match pairing::lan_address() {
         Some(address) => {
@@ -378,8 +358,6 @@ fn show_pair(ui: &MainWindow, key: &str) {
     }
 }
 
-/// The QR code as a black and white picture with the four-module white border scanners need.
-/// Puts a notification's text on one line. A long email has many lines, and the list rows only have room for one.
 fn one_line(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match flat.char_indices().nth(400) {
@@ -407,7 +385,6 @@ fn refresh(ui: &MainWindow, state: &Shared) {
     let s = state.lock().unwrap();
     let now = now_ms();
 
-    // The app list for the filter, and the filters as the user set them.
     let mut apps: Vec<String> = s.notifications.iter().map(|n| n.app.clone()).collect();
     apps.sort();
     apps.dedup();
@@ -418,7 +395,6 @@ fn refresh(ui: &MainWindow, state: &Shared) {
     }
     let search = ui.get_search_text().to_string().to_lowercase();
 
-    // One picture per app, made once per refresh however many notifications use it.
     let mut pictures: std::collections::HashMap<&str, Image> = std::collections::HashMap::new();
     for (package, icon) in &s.icons {
         let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&icon.rgba, icon.side, icon.side);
@@ -470,17 +446,17 @@ fn refresh(ui: &MainWindow, state: &Shared) {
     let missed = s.unseen_missed();
     ui.set_phone_name(if s.phone.is_empty() { "No phone yet".into() } else { SharedString::from(s.phone.as_str()) });
     ui.set_connected(s.connected());
-    ui.set_phone_status(if s.connected() { s.phone_status().into() } else { "".into() });
+    let quiet = s.last_seen.filter(|_| s.on_trigger && !s.connected());
+    ui.set_last_seen(quiet.map(|t| format!("Last seen {}", ago(t.elapsed().as_millis() as i64, 0))).unwrap_or_default().into());
+    ui.set_phone_status(if s.reachable() { s.phone_status().into() } else { "".into() });
     ui.set_missed_badge(if missed > 0 { format!("{missed} missed").into() } else { "".into() });
     ui.set_notification_count(if s.notifications.is_empty() { "".into() } else { s.notifications.len().to_string().into() });
     ui.set_show_notifications(!s.hides_notifications);
     ui.set_show_calls(!s.hides_calls);
     ui.set_paired(s.paired);
-    // Pair a phone is only in the sidebar until a phone has paired; after that it is in Settings.
     if s.paired && ui.get_tab() == 2 {
         ui.set_tab(3);
     }
-    // A hidden menu must not stay open.
     if (ui.get_tab() == 0 && s.hides_notifications) || (ui.get_tab() == 1 && s.hides_calls) {
         ui.set_tab(if ui.get_tab() == 0 && !s.hides_calls { 1 } else { 2 });
     }
@@ -493,7 +469,6 @@ fn refresh(ui: &MainWindow, state: &Shared) {
 
 const ALL_APPS: &str = "All apps";
 
-/// Whether a call of this kind shows under the chosen chip: 0 all, 1 missed, 2 incoming, 3 outgoing.
 fn call_matches(filter: i32, kind: &str) -> bool {
     match filter {
         1 => kind == "missed",
@@ -503,7 +478,6 @@ fn call_matches(filter: i32, kind: &str) -> bool {
     }
 }
 
-/// The direction arrow of a call and its colour: red for missed or rejected, green incoming, blue outgoing.
 fn call_arrow(kind: &str) -> (&'static str, Color) {
     match kind {
         "outgoing" => ("\u{2197}", Color::from_rgb_u8(0x0F, 0x6C, 0xBD)),
@@ -516,7 +490,6 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// "just now", "5 min ago", "3 h ago", "2 d ago".
 fn ago(now_ms: i64, then_ms: i64) -> String {
     let secs = ((now_ms - then_ms) / 1000).max(0);
     match secs {
@@ -535,7 +508,6 @@ fn duration(secs: i64) -> String {
     }
 }
 
-/// A steady colour per app name, from a small palette.
 fn app_color(app: &str) -> Color {
     const PALETTE: [(u8, u8, u8); 6] = [
         (0x0F, 0x6C, 0xBD),
@@ -585,6 +557,6 @@ mod one_line_tests {
     #[test]
     fn joins_lines_and_cuts_long_text() {
         assert_eq!(one_line("Hi\n\nthere \t you"), "Hi there you");
-        assert_eq!(one_line(&"é".repeat(500)).chars().count(), 401); // 400 and the ellipsis
+        assert_eq!(one_line(&"é".repeat(500)).chars().count(), 401);
     }
 }

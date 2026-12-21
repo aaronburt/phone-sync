@@ -1,7 +1,5 @@
 import { ListView, ScrollView, Palette, LineEdit, ComboBox, Switch } from "std-widgets.slint";
 
-// Every colour in the app. Each has a light and a dark value; the screens use only these names.
-// The theme follows the Windows light/dark setting.
 global Theme {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     out property <color> bg: dark ? #1B1D21 : #FFFFFF;
@@ -52,7 +50,6 @@ export struct CallItem {
 component NavButton inherits Rectangle {
     in property <string> label;
     in property <image> icon;
-    // A count in a blue pill, or a short note in red (for example "2 missed").
     in property <string> pill;
     in property <string> alert;
     in property <bool> active;
@@ -184,8 +181,6 @@ export component MainWindow inherits Window {
     title: "PhoneSync";
     icon: @image-url("../icon/icon-256.png");
     background: Theme.bg;
-    // The size the window opens at is the same on every tab. Without an explicit maximum, Slint
-    // takes one from the open tab's contents, which made the window jump to another width.
     min-width: 820px;
     max-width: 100000px;
     min-height: 520px;
@@ -195,14 +190,13 @@ export component MainWindow inherits Window {
 
     in property <string> phone-name;
     in property <bool> connected;
-    // Battery and network of the phone, for example "87% charging, Wi-Fi". Empty when not known.
+    in property <string> last-seen;
     in property <string> phone-status;
     in property <string> error-text;
     in property <[NotifItem]> notifications;
     in property <[CallItem]> calls;
     in property <string> notification-count;
     in property <string> missed-badge;
-    // What the phone says it shares. The menus for what it does not share are hidden.
     in property <bool> show-notifications: true;
     in property <bool> show-calls: true;
     in property <[string]> app-names: ["All apps"];
@@ -212,7 +206,6 @@ export component MainWindow inherits Window {
     in property <image> qr;
     in property <string> pair-address;
     in property <string> pc-address;
-    // Once a phone has paired, Pair a phone leaves the sidebar and lives in Settings.
     in property <bool> paired;
     in-out property <bool> show-code;
     in property <string> port-text;
@@ -236,9 +229,7 @@ export component MainWindow inherits Window {
     callback new-key();
     callback update-clicked();
 
-    // 0 notifications, 1 call log, 2 pair a phone, 3 settings
     HorizontalLayout {
-        // Sidebar
         Rectangle {
             width: 260px;
             background: Theme.surface;
@@ -268,7 +259,7 @@ export component MainWindow inherits Window {
                                 background: root.connected ? Theme.good : Theme.text-3;
                             }
                             Text {
-                                text: root.connected ? "Connected" : "Not connected";
+                                text: root.connected ? "Connected" : (root.last-seen != "" ? root.last-seen : "Not connected");
                                 font-size: 12px;
                                 color: root.connected ? Theme.good : Theme.text-3;
                             }
@@ -318,7 +309,6 @@ export component MainWindow inherits Window {
         }
         Rectangle { width: 1px; background: Theme.border; }
 
-        // Content
         VerticalLayout {
             padding: 24px;
             spacing: 16px;
@@ -372,7 +362,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 if root.notifications.length == 0: Text {
-                    text: root.search-text != "" || root.app-filter != "All apps" ? "No notifications match." : (root.connected ? "No notifications right now." : "Waiting for your phone. Open Pair a phone and scan the code with your phone's camera.");
+                    text: root.search-text != "" || root.app-filter != "All apps" ? "No notifications match." : (root.connected || root.last-seen != "" ? "No notifications right now." : "Waiting for your phone. Open Pair a phone and scan the code with your phone's camera.");
                     color: Theme.text-3;
                     font-size: 14px;
                 }
@@ -403,7 +393,6 @@ export component MainWindow inherits Window {
                                         Text { text: n.when; font-size: 12px; color: Theme.text-3; }
                                     }
                                     Text { text: n.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; wrap: no-wrap; }
-                                    // At most four lines; the last one ends in "..." when there is more.
                                     Text { text: n.text; font-size: 14px; color: Theme.text-2; wrap: word-wrap; overflow: elide; max-height: 68px; }
                                     if n.code != "": HorizontalLayout {
                                         alignment: start;
@@ -450,7 +439,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 if root.calls.length == 0: Text {
-                    text: root.call-filter != 0 ? "No calls match." : (root.connected ? "No calls to show." : "Waiting for your phone.");
+                    text: root.call-filter != 0 ? "No calls match." : (root.connected || root.last-seen != "" ? "No calls to show." : "Waiting for your phone.");
                     color: Theme.text-3;
                     font-size: 14px;
                 }
@@ -475,7 +464,6 @@ export component MainWindow inherits Window {
                             padding-right: 12px;
                             spacing: 8px;
                             Text { text: c.arrow; width: 18px; font-size: 15px; font-weight: 700; color: c.color; vertical-alignment: center; }
-                            // The contact's photo, or their initial on a colour (a number with no name gets a #).
                             Rectangle {
                                 width: 32px;
                                 height: 32px;

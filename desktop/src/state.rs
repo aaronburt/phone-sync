@@ -1,5 +1,3 @@
-//! What the PC currently knows about the phone. Lives in memory only.
-
 use crate::json::{self, Value};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -8,10 +6,8 @@ const MAX_NOTIFICATIONS: usize = 500;
 const MAX_CALLS: usize = 50;
 const MAX_ICONS: usize = 300;
 const MAX_PHOTOS: usize = 200;
-/// The longest clipboard text taken from the phone or offered to it, in bytes.
 pub const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
 const MAX_ICON_SIDE: usize = 128;
-/// The phone is shown as disconnected when nothing arrived from it within this time. It says hello every 30 seconds.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,14 +23,13 @@ pub struct Notification {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
     pub id: String,
-    pub kind: String, // incoming, outgoing, missed, rejected
+    pub kind: String,
     pub name: String,
     pub number: String,
     pub start_ms: i64,
     pub duration_s: i64,
 }
 
-/// Something to tell the user about right away, as a Windows notification.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Toast {
     pub title: String,
@@ -42,7 +37,6 @@ pub struct Toast {
     pub code: Option<String>,
 }
 
-/// A picture (an app icon or a contact photo) as straight (not premultiplied) RGBA pixels, `side` by `side`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Icon {
     pub side: u32,
@@ -51,36 +45,23 @@ pub struct Icon {
 
 #[derive(Default)]
 pub struct State {
-    /// App icons by package name. The phone sends each one once.
     pub icons: HashMap<String, Icon>,
-    /// Contact photos by phone number, exactly as the call log has the number. The phone sends each one once.
     pub photos: HashMap<String, Icon>,
     pub phone: String,
     pub last_seen: Option<Instant>,
-    /// Newest first.
     pub notifications: Vec<Notification>,
-    /// Newest first, as sent by the phone.
     pub calls: Vec<Call>,
-    /// The phone's share switches. An older phone says nothing, which counts as sharing.
-    /// Missed calls at or before this time (the phone's clock, ms) were marked seen on this PC.
     pub missed_seen_ms: i64,
-    /// A phone has paired with this PC's key. Kept in a file, so it survives a restart.
     pub paired: bool,
     pub hides_notifications: bool,
     pub hides_calls: bool,
-    /// The phone's hello says sharing is paused (its master switch). Everything is hidden then.
+    pub on_trigger: bool,
     pub paused: bool,
-    /// Battery charge in percent, and whether it is charging, as of the last hello. Older phones send neither.
     pub battery: Option<(i64, bool)>,
-    /// How the phone is connected: wifi, mobile, ethernet, other or none. Empty when the phone did not say.
     pub network: String,
-    /// The phone shares its clipboard (its hello says so). An older phone does not.
     pub phone_shares_clipboard: bool,
-    /// Text the phone sent for this PC's clipboard, until the caller takes it. See [`State::take_phone_clipboard`].
     phone_clipboard: Option<String>,
-    /// The text the PC wants the phone to have, and when it was copied (ms). The phone asks for it.
     pub pc_clipboard: Option<(i64, String)>,
-    /// New things since the last time the caller took them. See [`State::take_toasts`].
     toasts: Vec<Toast>,
 }
 
@@ -89,12 +70,13 @@ impl State {
         self.last_seen.is_some_and(|t| t.elapsed() < HELLO_TIMEOUT)
     }
 
-    /// Applies one request body: `{"events": [...]}`. Nothing changes if the
-    /// body is not valid; events before a bad one in the same body are kept.
+    pub fn reachable(&self) -> bool {
+        self.connected() || (self.on_trigger && self.last_seen.is_some())
+    }
+
     pub fn apply(&mut self, body: &str) -> Result<(), String> {
         let root = json::parse(body)?;
         let events = root.get("events").and_then(Value::as_array).ok_or("missing \"events\" array")?;
-        // Only the paired phone has the key, so any request that gets this far shows it is there.
         self.last_seen = Some(Instant::now());
         for e in events {
             self.apply_event(e)?;
@@ -114,6 +96,7 @@ impl State {
                 self.paused = e.get("paused").and_then(Value::as_bool).unwrap_or(false);
                 self.battery = e.get("battery").and_then(Value::as_f64).map(|p| (p as i64, e.get("charging").and_then(Value::as_bool).unwrap_or(false)));
                 self.network = e.str_field("network");
+                self.on_trigger = e.str_field("mode") == "on_trigger";
                 self.phone_shares_clipboard = share.and_then(|s| s.get("clipboard")).and_then(Value::as_bool).unwrap_or(false);
             }
             "notifications_snapshot" => {
@@ -123,7 +106,6 @@ impl State {
             }
             "notification_posted" => {
                 let n = notification(e);
-                // A notification that comes again with the same words (Android does this) is not news.
                 if !self.notifications.iter().any(|old| old.key == n.key && old.title == n.title && old.text == n.text) {
                     let title = if n.title.is_empty() { n.app.clone() } else { format!("{}: {}", n.app, n.title) };
                     let code = crate::code::one_time_code(&format!("{} {}", n.title, n.text));
@@ -167,8 +149,6 @@ impl State {
             "calls_snapshot" => {
                 let items = e.get("calls").and_then(Value::as_array).ok_or("missing calls")?;
                 let calls: Vec<Call> = items.iter().take(MAX_CALLS).map(call).collect();
-                // Only calls that appear after a list was already here are news. The first list after the
-                // app starts, or after sharing was off, is history.
                 if !self.calls.is_empty() {
                     for c in calls.iter().filter(|c| c.kind == "missed" && !self.calls.iter().any(|old| old.id == c.id)) {
                         let who = if c.name.is_empty() { c.number.clone() } else { c.name.clone() };
@@ -182,7 +162,6 @@ impl State {
         Ok(())
     }
 
-    /// "87% charging, Wi-Fi" for the sidebar, or nothing while the phone has said nothing about itself.
     pub fn phone_status(&self) -> String {
         if self.paused {
             return "Sharing paused".into();
@@ -199,22 +178,18 @@ impl State {
         [battery.as_deref(), network].into_iter().flatten().collect::<Vec<_>>().join(", ")
     }
 
-    /// Clipboard text the phone sent since the last call.
     pub fn take_phone_clipboard(&mut self) -> Option<String> {
         self.phone_clipboard.take()
     }
 
-    /// The notifications to show since the last call, oldest first.
     pub fn take_toasts(&mut self) -> Vec<Toast> {
         std::mem::take(&mut self.toasts)
     }
 
-    /// Missed calls that were not marked seen yet. The "N missed" badge shows this.
     pub fn unseen_missed(&self) -> usize {
         self.calls.iter().filter(|c| c.kind == "missed" && c.start_ms > self.missed_seen_ms).count()
     }
 
-    /// Marks every missed call so far as seen. Returns the new mark, to be saved.
     pub fn mark_missed_seen(&mut self) -> i64 {
         let newest = self.calls.iter().filter(|c| c.kind == "missed").map(|c| c.start_ms).max().unwrap_or(0);
         self.missed_seen_ms = self.missed_seen_ms.max(newest);
@@ -227,7 +202,6 @@ impl State {
     }
 }
 
-/// The picture in an `app_icon` or `contact_photo` event: `size` and `rgba` (base64).
 fn picture(e: &Value) -> Result<Icon, String> {
     let side = e.int_field("size") as usize;
     let rgba = crate::base64::decode(&e.str_field("rgba")).ok_or("picture is not base64")?;
@@ -284,6 +258,20 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_phone_on_trigger_stays_reachable_but_not_connected() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"hello","phone":"P","mode":"on_trigger"}"#)).unwrap();
+        assert!(s.on_trigger && s.connected() && s.reachable());
+        let long_ago = Instant::now().checked_sub(HELLO_TIMEOUT * 2);
+        let Some(long_ago) = long_ago else { return };
+        s.last_seen = Some(long_ago);
+        assert!(!s.connected() && s.reachable());
+        s.apply(&events(r#"{"type":"hello","phone":"P"}"#)).unwrap();
+        s.last_seen = Some(long_ago);
+        assert!(!s.on_trigger && !s.reachable());
+    }
+
+    #[test]
     fn hello_says_what_the_phone_shares() {
         let mut s = State::default();
         s.apply(&events(r#"{"type":"hello","phone":"P"}"#)).unwrap();
@@ -320,7 +308,6 @@ mod tests {
     #[test]
     fn icons_are_kept_per_package_and_checked() {
         let mut s = State::default();
-        // 1x1 pixel: 4 bytes of RGBA, "AQIDBA==" is 01 02 03 04.
         s.apply(&events(r#"{"type":"app_icon","package":"a.b","size":1,"rgba":"AQIDBA=="}"#)).unwrap();
         assert_eq!(s.icons["a.b"].rgba, [1, 2, 3, 4]);
         assert!(s.apply(&events(r#"{"type":"app_icon","package":"a.b","size":2,"rgba":"AQIDBA=="}"#)).is_err());
@@ -362,7 +349,6 @@ mod tests {
         assert_eq!(s.unseen_missed(), 0);
         s.apply(&list(&format!("{},", call("4", "missed", 200)))).unwrap();
         assert_eq!(s.unseen_missed(), 1);
-        // The mark never moves back.
         s.calls.clear();
         assert_eq!(s.mark_missed_seen(), 100);
     }

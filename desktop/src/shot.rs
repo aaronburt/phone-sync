@@ -1,15 +1,9 @@
-//! Screenshot mode, used by CI. When `PHONESYNC_SHOTS` names a folder, the app waits until a file
-//! called `go` appears there (the test script creates it after sending fake phone data), saves one
-//! PNG per tab as `<PHONESYNC_SHOT_PREFIX>-<tab>.png`, and quits. Without the variable it does nothing.
-
 use crate::MainWindow;
 use slint::ComponentHandle;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// The pictures, in order. Each is a tab of the main window, and "pairing" is the Settings tab with
-/// the pairing code showing (the fake phone has paired, so Pair a phone lives in Settings).
 const TABS: [&str; 4] = ["notifications", "calls", "settings", "pairing"];
 
 pub fn start_if_requested(ui: &MainWindow) -> Option<slint::Timer> {
@@ -17,10 +11,8 @@ pub fn start_if_requested(ui: &MainWindow) -> Option<slint::Timer> {
     let prefix = std::env::var("PHONESYNC_SHOT_PREFIX").unwrap_or_else(|_| "shot".into());
     let _ = std::fs::create_dir_all(&folder);
     let _ = std::fs::remove_file(folder.join("go"));
-    ui.window().set_size(slint::PhysicalSize::new(1000, 640)); // the same size on every machine
+    ui.window().set_size(slint::PhysicalSize::new(1000, 640));
 
-    // Each tick does one thing: wait for `go`, then alternately switch to a tab and photograph it,
-    // so the window has drawn the tab before the picture is taken.
     let step = Cell::new(None::<usize>);
     let weak = ui.as_weak();
     let timer = slint::Timer::default();
@@ -60,17 +52,14 @@ pub fn start_if_requested(ui: &MainWindow) -> Option<slint::Timer> {
     Some(timer)
 }
 
-/// An RGBA picture as a PNG file. The pixels are stored without compression, which keeps this
-/// short; the files are a few MB each.
 fn png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let row = width as usize * 4;
     let mut raw = Vec::with_capacity((row + 1) * height as usize);
     for line in rgba.chunks(row) {
-        raw.push(0); // filter: none
+        raw.push(0);
         raw.extend_from_slice(line);
     }
 
-    // zlib wrapper around "stored" deflate blocks of at most 65535 bytes.
     let mut z = vec![0x78, 0x01];
     let mut blocks = raw.chunks(65535).peekable();
     while let Some(block) = blocks.next() {
@@ -84,7 +73,7 @@ fn png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let mut header = Vec::new();
     header.extend_from_slice(&width.to_be_bytes());
     header.extend_from_slice(&height.to_be_bytes());
-    header.extend_from_slice(&[8, 6, 0, 0, 0]); // 8 bits, RGBA
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
 
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     chunk(&mut out, b"IHDR", &header);

@@ -1,6 +1,3 @@
-//! A small JSON reader, just enough for PhoneSync's events.
-//! Numbers are f64. Object keys keep their order.
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
@@ -42,11 +39,9 @@ impl Value {
             _ => None,
         }
     }
-    /// String field of an object, or "" when missing.
     pub fn str_field(&self, key: &str) -> String {
         self.get(key).and_then(Value::as_str).unwrap_or("").to_string()
     }
-    /// Whole-number field of an object, or 0 when missing.
     pub fn int_field(&self, key: &str) -> i64 {
         self.get(key).and_then(Value::as_f64).unwrap_or(0.0) as i64
     }
@@ -201,7 +196,6 @@ impl Parser<'_> {
                         b'u' => {
                             let mut code = self.hex4()?;
                             if (0xD800..0xDC00).contains(&code) {
-                                // High surrogate: a low surrogate must follow.
                                 if self.s.get(self.i..self.i + 2) != Some(b"\\u") {
                                     return Err("lone surrogate".into());
                                 }
