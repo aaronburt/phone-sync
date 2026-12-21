@@ -1,6 +1,3 @@
-//! Standard base64 (RFC 4648, with `=` padding), decoding only. The phone sends app icons this way.
-
-/// The bytes a base64 text stands for, or None if the text is not valid base64.
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
     if !bytes.len().is_multiple_of(4) {

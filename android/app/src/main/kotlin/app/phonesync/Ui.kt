@@ -15,7 +15,6 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 
-/** The pieces the screens are built from: headings, cards of rows, and the rows themselves. */
 internal class Ui(private val activity: Activity) {
     val c = activity.colors()
     private val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -29,7 +28,6 @@ internal class Ui(private val activity: Activity) {
         if (medium) typeface = this@Ui.medium
     }
 
-    /** A screen: a scrolling column on the background colour, padded clear of the system bars. */
     fun screen(column: LinearLayout): ScrollView {
         column.orientation = LinearLayout.VERTICAL
         val scroll = ScrollView(activity).apply {
@@ -44,7 +42,6 @@ internal class Ui(private val activity: Activity) {
         return scroll
     }
 
-    /** The screen's title, with a back arrow on screens other than the main one. */
     fun heading(title: String, back: Boolean = false) = LinearLayout(activity).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(4), dp(14), dp(4), dp(16))
@@ -59,12 +56,10 @@ internal class Ui(private val activity: Activity) {
         addView(text(title, if (back) 22f else 26f).apply { setTypeface(typeface, Typeface.BOLD) })
     }
 
-    /** A small label above a card, like a settings group. */
     fun label(content: String) = text(content, 13f, muted = true, medium = true).apply {
         setPadding(dp(4), dp(22), dp(4), dp(8))
     }
 
-    /** A rounded card holding rows, with a line between each two rows that are showing. */
     fun card(vararg rows: View, fill: Int = c.card, border: Boolean = true) = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         background = GradientDrawable().apply {
@@ -72,7 +67,7 @@ internal class Ui(private val activity: Activity) {
             if (border) setStroke(dp(1), c.border)
             cornerRadius = dp(18).toFloat()
         }
-        clipToOutline = true // keeps the touch ripple inside the rounded corners
+        clipToOutline = true
         dividerDrawable = GradientDrawable().apply {
             setColor(c.border)
             setSize(0, dp(1))
@@ -86,10 +81,6 @@ internal class Ui(private val activity: Activity) {
         imageTintList = ColorStateList.valueOf(tint)
     }
 
-    /**
-     * An icon, a title with a line of help under it, and something at the end (a switch, an arrow, a button).
-     * The help line is kept as the row's tag, for [help].
-     */
     fun row(iconRes: Int?, title: String, help: String?, end: View? = null, iconTint: Int = c.muted, titleColor: Int = c.text, onClick: (() -> Unit)? = null) =
         LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -116,16 +107,13 @@ internal class Ui(private val activity: Activity) {
             }
         }
 
-    /** The help line of a row, to change it later. */
     fun help(row: View) = row.tag as TextView
 
-    /** A row whose switch can also be flipped by tapping anywhere on the row. */
     fun switchRow(iconRes: Int?, title: String, help: String, toggle: Switch) =
         row(iconRes, title, help, toggle) { toggle.toggle() }
 
     fun chevron() = icon(R.drawable.ic_chevron, c.muted).apply { layoutParams = ViewGroup.LayoutParams(dp(20), dp(20)) }
 
-    /** A small rounded button in the accent colour, for the end of a row. */
     fun pill(label: String, onClick: () -> Unit) = Button(activity).apply {
         text = label
         isAllCaps = false

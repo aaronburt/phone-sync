@@ -1,7 +1,3 @@
-//! A minimal HTTP/1.1 server. It understands two requests, both with the pairing key as a bearer token:
-//! `POST /events` with a `Content-Length` body (the phone's events), and `GET /clipboard` with an optional
-//! `?after=<id>` (the phone asking for the PC's clipboard text). Everything else is refused.
-
 use crate::pairing;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -12,30 +8,22 @@ const MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Called with the request body. `Err` becomes a 400 reply.
 pub type Handler = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
-/// Called when the phone asks for the PC's clipboard text, with the id of the text it already has (none
-/// on its first question). Returns the id of the newest text (0 when there is none) and the text itself,
-/// unless the phone has the newest already.
 pub type ClipboardSource = Arc<dyn Fn(Option<i64>) -> (i64, Option<String>) + Send + Sync>;
 
-/// What a valid, authorised request asks for.
 enum Request {
     Events(String),
     Clipboard(Option<i64>),
 }
 
-/// The pairing key. The UI can replace it while the server is running.
 pub type Key = Arc<Mutex<String>>;
 
-/// A number that stays the same while this program runs and differs the next time.
 fn run_id() -> u128 {
     static RUN: OnceLock<u128> = OnceLock::new();
     *RUN.get_or_init(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()))
 }
 
-/// Accepts connections forever, one thread per connection.
 pub fn serve(listener: TcpListener, key: Key, handler: Handler, clipboard: ClipboardSource) {
     for stream in listener.incoming().flatten() {
         let (key, handler, clipboard) = (key.clone(), handler.clone(), clipboard.clone());
@@ -51,7 +39,6 @@ fn handle(mut stream: TcpStream, key: &Key, handler: &Handler, clipboard: &Clipb
     match read_request(&mut stream, key) {
         Ok(Request::Events(body)) => {
             let status = if handler(&body).is_ok() { "204 No Content" } else { "400 Bad Request" };
-            // The phone compares the run with the last one: a new one means this app was restarted and has forgotten everything.
             write!(stream, "HTTP/1.1 {status}\r\nX-PC-Run: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", run_id())
         }
         Ok(Request::Clipboard(after)) => match clipboard(after) {
@@ -65,8 +52,6 @@ fn handle(mut stream: TcpStream, key: &Key, handler: &Handler, clipboard: &Clipb
     }
 }
 
-/// Returns what a valid, authorised request asks for, or the status line to reply with.
-/// The key is checked before a body is read.
 fn read_request(stream: &mut TcpStream, key: &Key) -> Result<Request, &'static str> {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -140,7 +125,6 @@ mod tests {
 
     const KEY: &str = "0123456789abcdef0123456789abcdef";
 
-    /// Starts a server on a free port that records every body it is given.
     fn start() -> (u16, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -154,7 +138,6 @@ mod tests {
             Ok(())
         });
         let key: Key = Arc::new(Mutex::new(KEY.to_string()));
-        // The PC's clipboard holds "from the pc" as text number 7; a phone that already has it, or is asking for the first time, gets only the number.
         let clipboard: ClipboardSource = Arc::new(|after| (7, after.filter(|&id| id < 7).map(|_| "from the pc".to_string())));
         std::thread::spawn(move || serve(listener, key, handler, clipboard));
         (port, seen)

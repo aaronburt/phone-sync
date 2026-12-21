@@ -1,19 +1,15 @@
-//! The pairing key: made once, saved, shown to the phone as a QR code, and checked on every request.
-
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
 
 const KEY_BYTES: usize = 16;
 
-/// A new random key as 32 hex characters.
 pub fn new_key() -> io::Result<String> {
     let mut bytes = [0u8; KEY_BYTES];
     fill_random(&mut bytes)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The saved key, or a new one that is saved first. The flag is true when the key is new.
 pub fn load_or_create(path: &PathBuf) -> io::Result<(String, bool)> {
     if let Ok(saved) = std::fs::read_to_string(path) {
         let saved = saved.trim();
@@ -24,7 +20,6 @@ pub fn load_or_create(path: &PathBuf) -> io::Result<(String, bool)> {
     Ok((replace(path)?, true))
 }
 
-/// Makes a new key and saves it over the old one.
 pub fn replace(path: &PathBuf) -> io::Result<String> {
     let key = new_key()?;
     if let Some(folder) = path.parent() {
@@ -34,18 +29,14 @@ pub fn replace(path: &PathBuf) -> io::Result<String> {
     Ok(key)
 }
 
-/// `%APPDATA%\PhoneSync\key` on Windows (see `config`).
 pub fn key_path() -> PathBuf {
     crate::config::file("key")
 }
 
-/// The link the phone's camera opens.
 pub fn link(address: Ipv4Addr, port: u16, key: &str) -> String {
     format!("phonesync://pair?h={address}:{port}&k={key}")
 }
 
-/// This PC's IPv4 address on the network it would use to reach the internet. Connecting a UDP
-/// socket only picks the route; nothing is sent.
 pub fn lan_address() -> Option<Ipv4Addr> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.0.2.1:9").ok()?;
@@ -55,8 +46,6 @@ pub fn lan_address() -> Option<Ipv4Addr> {
     }
 }
 
-/// True when `token` is the key. Takes the same time wherever the two differ.
-/// An empty key matches nothing.
 pub fn matches(key: &str, token: &str) -> bool {
     if key.is_empty() {
         return false;
@@ -73,7 +62,6 @@ fn is_key(text: &str) -> bool {
     text.len() == KEY_BYTES * 2 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Random bytes from the operating system.
 #[cfg(windows)]
 fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
     #[link(name = "bcrypt")]
@@ -81,7 +69,6 @@ fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
         fn BCryptGenRandom(algorithm: *mut core::ffi::c_void, buffer: *mut u8, length: u32, flags: u32) -> i32;
     }
     const USE_SYSTEM_PREFERRED_RNG: u32 = 2;
-    // SAFETY: `buffer` is valid for `length` bytes, and a null algorithm with this flag is the documented way to ask for the system generator.
     let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), buffer.as_mut_ptr(), buffer.len() as u32, USE_SYSTEM_PREFERRED_RNG) };
     if status == 0 {
         Ok(())
