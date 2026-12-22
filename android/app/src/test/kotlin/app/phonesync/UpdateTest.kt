@@ -40,6 +40,11 @@ class UpdateTest {
     }
 
     @Test
+    fun eachBuildAsksForItsOwnApk() {
+        assertEquals("${Push.APK_PREFIX}1.2.apk", Update.apkName("1.2"))
+    }
+
+    @Test
     fun onlyDownloadsFromThisRepositorysReleases() {
         assertTrue(Update.trustedDownload("https://github.com/aaronburt/phone-sync/releases/download/android-v1.2/phonesync-android-v1.2.apk"))
         assertFalse(Update.trustedDownload("https://evil.example/phonesync.apk"))

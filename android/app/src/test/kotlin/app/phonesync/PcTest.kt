@@ -9,44 +9,44 @@ class PcTest {
 
     @Test
     fun parsesValidPairingLink() {
-        val pc = parsePairingLink("phonesync://pair?h=192.168.1.42:47821&k=$validKey")
+        val pc = parsePairingLink("phonesync://pair?h=192.168.1.42:47821&s=$validKey")
         assertEquals(Pc("192.168.1.42", 47821, validKey), pc)
     }
 
     @Test
     fun parsesReversedQueryParameterOrder() {
-        val pc = parsePairingLink("phonesync://pair?k=$validKey&h=10.0.0.5:8080")
+        val pc = parsePairingLink("phonesync://pair?s=$validKey&h=10.0.0.5:8080")
         assertEquals(Pc("10.0.0.5", 8080, validKey), pc)
     }
 
     @Test
     fun rejectsWrongSchemeOrHost() {
-        assertNull(parsePairingLink("https://pair?h=192.168.1.42:47821&k=$validKey"))
-        assertNull(parsePairingLink("phonesync://other?h=192.168.1.42:47821&k=$validKey"))
+        assertNull(parsePairingLink("https://pair?h=192.168.1.42:47821&s=$validKey"))
+        assertNull(parsePairingLink("phonesync://other?h=192.168.1.42:47821&s=$validKey"))
         assertNull(parsePairingLink("not a link"))
     }
 
     @Test
     fun rejectsInvalidHostOrPort() {
-        assertNull(parsePairingLink("phonesync://pair?h=example.com:47821&k=$validKey"))
-        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42&k=$validKey"))
-        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:0&k=$validKey"))
-        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:65536&k=$validKey"))
-        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:abc&k=$validKey"))
-        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821:1&k=$validKey"))
+        assertNull(parsePairingLink("phonesync://pair?h=example.com:47821&s=$validKey"))
+        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42&s=$validKey"))
+        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:0&s=$validKey"))
+        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:65536&s=$validKey"))
+        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:abc&s=$validKey"))
+        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821:1&s=$validKey"))
     }
 
     @Test
     fun rejectsInvalidOrMissingKey() {
         assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821"))
-        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821&k=0123456789abcdef"))
-        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821&k=${validKey.uppercase()}"))
-        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821&k=${validKey}00"))
-        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821&k=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"))
+        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821&s=0123456789abcdef"))
+        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821&s=${validKey.uppercase()}"))
+        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821&s=${validKey}00"))
+        assertNull(parsePairingLink("phonesync://pair?h=192.168.1.42:47821&s=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"))
     }
 
     @Test
     fun rejectsMissingAddress() {
-        assertNull(parsePairingLink("phonesync://pair?k=$validKey"))
+        assertNull(parsePairingLink("phonesync://pair?s=$validKey"))
     }
 }

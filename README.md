@@ -3,10 +3,9 @@
 Shows your Android phone's notifications (including SMS and RCS) and call log on a Windows PC,
 read-only, over the local network. No cloud, no accounts, no analytics.
 
-**Pairing uses a shared key, but there is no encryption.** The PC shows a QR code holding a random key;
-the phone scans it and sends the key with every request, and the PC refuses requests without it. The key
-and the events travel over plain HTTP, so anyone who can watch your network traffic can read both and can
-post fake events. Use it only on a network you trust. HTTPS is planned next (see the design spec).
+**Everything sent between the phone and the PC is encrypted** with a key that only travels in the pairing
+QR code, shown on the PC's screen and read by the phone's camera. It is AES-128-GCM over plain HTTP. Someone
+watching the network can still see that the two devices talk, when, and how much.
 
 ## Layout
 
@@ -24,6 +23,19 @@ post fake events. Use it only on a network you trust. HTTPS is planned next (see
 - **Two battery modes** on the phone. **On trigger** (the default) sends when a notification or call arrives and when the screen comes on, and lets the phone sleep in between; the PC shows "Last seen ..." while it is quiet. **Always On (Power Hungry)** checks in every 30 seconds and holds the phone awake to do it.
 - **Clipboard**, off until both sides turn it on. Text copied on the PC lands on the phone's clipboard within a few seconds in Always On (the phone asks the PC every 3 seconds), or when you next turn the screen on in On trigger. Android does not let an app read the clipboard in the background, so the other way is by hand: Share > PhoneSync, or the Send clipboard button in the app, and it lands on the PC's clipboard.
 
+## Standard and FCM builds
+
+The Android app comes in two builds with the same app ID and signing key, so one installs over the other.
+
+- **Standard** (`phonesync-android-vX.Y.apk`): no Google libraries.
+- **FCM** (`phonesync-fcm-android-vX.Y.apk`): adds Firebase Cloud Messaging, so that a wake-up message can
+  make a sleeping phone send its current state. Google sees that a wake-up was sent and when. Nothing sends
+  wake-ups yet; that is the planned relay's job. The push token is written to the Activity log.
+
+To build the FCM one with your own Firebase project, put its `google-services.json` in `android/app/src/fcm/`
+(CI writes it from the `GOOGLE_SERVICES_JSON` secret). The file's values end up inside the APK. Without it the
+build still compiles, but never registers for messages.
+
 ## Run the desktop app
 
 ```
@@ -36,7 +48,7 @@ firewall on Private networks when asked. `cargo test` runs the unit tests (JSON,
 
 ## Build the Android app
 
-Open `android/` in Android Studio, or run `gradle assembleDebug` with the Android SDK installed.
+Open `android/` in Android Studio, or run `gradle assembleStandardDebug` (or `assembleFcmDebug`) with the Android SDK installed.
 Install the APK, then in the app:
 
 1. Open notification access settings and turn PhoneSync on. On Android 13+ a sideloaded app
@@ -44,14 +56,18 @@ Install the APK, then in the app:
 2. Tap Allow call log.
 3. Optional: Show contact names and photos (asks for the contacts permission), Choose apps, Share the clipboard.
 4. Pair: on the PC, open **Pair a phone** (it opens by itself on first run), scan the code with the phone's
-   camera, tap the link it offers, and tap Pair. The key is saved in `%APPDATA%\PhoneSync\key` on the PC.
+   camera, tap the link it offers, and tap Pair. The key is saved in `%APPDATA%\PhoneSync\secret` on the PC.
    **Make a new key** there disconnects the paired phone.
 
 **Pause all sharing** (top of the app, and a button on the notification that shows PhoneSync is running) is a master switch: nothing is sent while it is on, the PC shows "Sharing paused", and your other switches come back as they were when you resume.
 
 ## Wire format
 
-Phone to PC: `POST /events` with `Authorization: Bearer <key>`, `Content-Length` body, JSON `{"events": [ ... ]}`. PC replies 204 (ok, with `X-PC-Run`, a number that changes when the PC app restarts, so the phone knows to send everything again), 400 (unreadable) or 401 (missing or wrong key).
+Every request is a `POST` with an `X-Time` header (ms since epoch) and a body of a 12-byte random nonce, then
+the AES-128-GCM ciphertext, then the 16-byte tag. The additional authenticated data is the path, a space and
+the time, such as `/events 1700000000000`. The key is never sent.
+
+Phone to PC: `POST /events`, the encrypted text being JSON `{"events": [ ... ]}`. PC replies 204 (ok, with `X-PC-Run`, a number that changes when the PC app restarts, so the phone knows to send everything again), 400 (unreadable), 401 (not sealed with this key, or a repeat) or 403 (the two clocks differ by more than 5 minutes).
 
 | type | fields |
 | --- | --- |
@@ -64,9 +80,9 @@ Phone to PC: `POST /events` with `Authorization: Bearer <key>`, `Content-Length`
 | `clipboard` | `text`: put on the PC's clipboard, if the PC has clipboard sharing on |
 | `calls_snapshot` | `calls`: list of `{id, kind, name, number, start, duration}`; `kind` is incoming, outgoing, missed or rejected; `start` in ms, `duration` in seconds |
 
-The phone also asks for the PC's clipboard: `GET /clipboard` with the same `Authorization` header and, after the first question, `?after=<id>`. The PC answers 204 with `X-Clip-Id: <id>` when there is nothing newer (the first question always gets this, so old text is never pasted), or 200 with the text as UTF-8 and the new `X-Clip-Id`.
+The phone also asks for the PC's clipboard: `POST /clipboard`, the encrypted text being empty the first time and then the id it last got. The PC answers 200 with an encrypted body, whose additional authenticated data is `reply ` followed by the request's nonce. It holds the newest id, and after a line break the text when there is something newer (never on the first question, so old text is not pasted).
 
-Pairing link in the QR code: `phonesync://pair?h=<IPv4 address>:<port>&k=<32 hex characters>`.
+Pairing link in the QR code: `phonesync://pair?h=<IPv4 address>:<port>&s=<32 hex characters>`.
 
 ## Releases
 
@@ -96,10 +112,10 @@ Each app is built and released on its own by GitHub Actions, with its own `Major
 - To update, run the newer installer over the old one. It closes the running app, replaces the program
   and leaves your saved files alone, so the phone stays paired.
 - The app saves everything in one folder, `%APPDATA%\PhoneSync` (code: `desktop/src/config.rs`). Today that
-  is a single file, `key` (the pairing key). Neither an upgrade nor an uninstall deletes it; uninstalling
+  is the file `secret` (the pairing key). Neither an upgrade nor an uninstall deletes it; uninstalling
   asks whether to delete it too, and the answer defaults to no. A silent uninstall always keeps it.
-- Nothing moved: the key was already in that folder, so an existing pairing carries over to the installed
-  version, and the bare `.exe` and the installed copy share the same key.
+- The bare `.exe` and the installed copy share the same key. A key saved by a version from before encryption
+  (the file `key`) was sent in the clear, so it is deleted and the phone has to be paired again.
 - The update check still opens the release page, where the installer is the first file to download.
 
 ## Status

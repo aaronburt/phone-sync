@@ -12,14 +12,23 @@ export APPDATA="$data" PHONESYNC_SHOTS="$folder" PHONESYNC_SHOT_PREFIX="$prefix"
 "$app" &
 pid=$!
 
-for _ in $(seq 50); do [ -s "$data/PhoneSync/key" ] && break; sleep 0.2; done
-key=$(cat "$data/PhoneSync/key")
+for _ in $(seq 50); do [ -s "$data/PhoneSync/secret" ] && break; sleep 0.2; done
+key=$(cat "$data/PhoneSync/secret")
 sleep 1
 
 now=$(( $(date +%s) * 1000 ))
 min=60000
-curl --fail --silent --show-error -X POST "http://127.0.0.1:47821/events" \
-  -H "Authorization: Bearer $key" --data-binary @- <<JSON
+send='
+const crypto = require("crypto"), http = require("http");
+const plain = require("fs").readFileSync(0);
+const time = Date.now(), nonce = crypto.randomBytes(12);
+const cipher = crypto.createCipheriv("aes-128-gcm", Buffer.from(process.argv[1], "hex"), nonce);
+cipher.setAAD(Buffer.from("/events " + time));
+const body = Buffer.concat([nonce, cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
+const options = { method: "POST", headers: { "X-Time": time, "Content-Length": body.length } };
+http.request("http://127.0.0.1:47821/events", options, (reply) => process.exit(reply.statusCode === 204 ? 0 : 1)).end(body);
+'
+node -e "$send" "$key" <<JSON
 {"events": [
   {"type": "hello", "phone": "Pixel 8", "battery": 78, "charging": true, "network": "wifi", "share": {"notifications": true, "calls": true, "clipboard": true}},
   {"type": "notifications_snapshot", "notifications": [

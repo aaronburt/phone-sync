@@ -153,6 +153,7 @@ class MainActivity : Activity() {
         KeepAlive.onConnectionChange = { runOnUiThread { refresh() } }
         KeepAlive.start(this)
         KeepAlive.checkIn(this)
+        Push.start(this)
         refresh()
     }
 

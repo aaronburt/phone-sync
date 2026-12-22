@@ -55,19 +55,21 @@ object Update {
             val key = parseVersion(version) ?: continue
             if (key > bestKey) {
                 bestKey = key
-                best = Newer(version, release.optString("html_url"), apkUrl(release))
+                best = Newer(version, release.optString("html_url"), apkUrl(release, version))
             }
         }
         if (best == null) throw IOException("no Android release found on GitHub")
         return if (bestKey > current) best else null
     }
 
-    private fun apkUrl(release: org.json.JSONObject): String? {
+    fun apkName(version: String): String = "${Push.APK_PREFIX}$version.apk"
+
+    private fun apkUrl(release: org.json.JSONObject, version: String): String? {
         val assets = release.optJSONArray("assets") ?: return null
         for (i in 0 until assets.length()) {
             val asset = assets.getJSONObject(i)
             val url = asset.optString("browser_download_url")
-            if (asset.optString("name").endsWith(".apk") && trustedDownload(url)) return url
+            if (asset.optString("name") == apkName(version) && trustedDownload(url)) return url
         }
         return null
     }

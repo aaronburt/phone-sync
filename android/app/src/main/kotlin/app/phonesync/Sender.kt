@@ -5,7 +5,6 @@ import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 
 object Sender {
@@ -50,15 +49,8 @@ object Sender {
     private fun post(context: Context, pc: Pc, names: String, body: ByteArray) {
         var connection: HttpURLConnection? = null
         try {
-            connection = URL("http://${pc.host}:${pc.port}/events").openConnection() as HttpURLConnection
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.connectTimeout = 3000
-            connection.readTimeout = 3000
-            connection.setFixedLengthStreamingMode(body.size)
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("Authorization", "Bearer ${pc.key}")
-            connection.outputStream.use { it.write(body) }
+            connection = Seal.connect(pc, "/events")
+            Seal.post(connection, pc.key, "/events", body)
             val code = connection.responseCode
             KeepAlive.report(code in 200..299)
             if (code in 200..299) {
@@ -73,7 +65,11 @@ object Sender {
             } else {
                 forgetPictures(context)
             }
-            val note = if (code == 401) ": the PC refused the key, scan its QR code again" else ""
+            val note = when (code) {
+                401 -> ": the PC refused the key, scan its QR code again"
+                403 -> ": the phone and PC clocks differ by more than 5 minutes"
+                else -> ""
+            }
             if (names == "hello" && code in 200..299) SyncLog.heartbeat() else SyncLog.add("$names, ${body.size} B -> $code$note")
         } catch (e: Exception) {
             wasDown = true
