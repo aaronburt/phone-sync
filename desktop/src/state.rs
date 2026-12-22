@@ -34,6 +34,7 @@ pub struct Call {
 pub struct Toast {
     pub title: String,
     pub text: String,
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,7 +108,8 @@ impl State {
                 let n = notification(e);
                 if !self.notifications.iter().any(|old| old.key == n.key && old.title == n.title && old.text == n.text) {
                     let title = if n.title.is_empty() { n.app.clone() } else { format!("{}: {}", n.app, n.title) };
-                    self.toasts.push(Toast { title, text: n.text.clone() });
+                    let code = crate::code::one_time_code(&format!("{} {}", n.title, n.text));
+                    self.toasts.push(Toast { title, text: n.text.clone(), code });
                 }
                 self.notifications.retain(|old| old.key != n.key);
                 self.notifications.push(n);
@@ -150,7 +152,7 @@ impl State {
                 if !self.calls.is_empty() {
                     for c in calls.iter().filter(|c| c.kind == "missed" && !self.calls.iter().any(|old| old.id == c.id)) {
                         let who = if c.name.is_empty() { c.number.clone() } else { c.name.clone() };
-                        self.toasts.push(Toast { title: "Missed call".into(), text: who });
+                        self.toasts.push(Toast { title: "Missed call".into(), text: who, code: None });
                     }
                 }
                 self.calls = calls;
@@ -413,6 +415,18 @@ mod tests {
         let texts: Vec<_> = toasts.iter().map(|t| (t.title.as_str(), t.text.as_str())).collect();
         assert_eq!(texts, [("Msgs: Sam", "hi"), ("Mail", "Order sent"), ("Missed call", "Sam"), ("Missed call", "0771")]);
         assert!(s.take_toasts().is_empty());
+    }
+
+    #[test]
+    fn notification_with_code_puts_it_on_its_toast() {
+        let mut s = State::default();
+        s.apply(&events(
+            r#"{"type":"notification_posted","key":"a","app":"Msgs","title":"Acme","text":"Your verification code is 904417","time":100}"#,
+        ))
+        .unwrap();
+        let toasts = s.take_toasts();
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0].code.as_deref(), Some("904417"));
     }
 
     #[test]

@@ -30,6 +30,7 @@ export struct NotifItem {
     color: color,
     icon: image,
     has-icon: bool,
+    code: string,
 }
 
 export struct CallItem {
@@ -214,7 +215,10 @@ export component MainWindow inherits Window {
     in property <bool> can-autostart;
     in-out property <bool> autostart;
     in-out property <bool> toasts: true;
+    in-out property <bool> copy-codes;
     in-out property <bool> clipboard;
+    callback copy-code(string);
+    callback copy-codes-toggled(bool);
     callback clipboard-toggled(bool);
     callback autostart-toggled(bool);
     callback toasts-toggled(bool);
@@ -390,6 +394,21 @@ export component MainWindow inherits Window {
                                     }
                                     Text { text: n.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; wrap: no-wrap; }
                                     Text { text: n.text; font-size: 14px; color: Theme.text-2; wrap: word-wrap; overflow: elide; max-height: 68px; }
+                                    if n.code != "": HorizontalLayout {
+                                        alignment: start;
+                                        Rectangle {
+                                            border-radius: 6px;
+                                            background: Theme.accent-bg;
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                padding-top: 6px;
+                                                padding-bottom: 6px;
+                                                Text { text: "Copy code " + n.code; color: Theme.accent-text; font-size: 12px; font-weight: 600; }
+                                            }
+                                            TouchArea { clicked => { root.copy-code(n.code); } }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -521,6 +540,17 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             Text { text: "Show Windows notifications"; font-size: 14px; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
                             Switch { checked <=> root.toasts; toggled => { root.toasts-toggled(self.checked); } }
+                        }
+                        Rectangle { height: 1px; background: Theme.divider; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text { text: "Copy sign-in codes automatically"; font-size: 14px; color: Theme.text; }
+                                Text { text: "When a notification has a one-time code, it goes on this PC's clipboard."; font-size: 12px; color: Theme.text-3; wrap: word-wrap; }
+                            }
+                            Switch { checked <=> root.copy-codes; toggled => { root.copy-codes-toggled(self.checked); } }
                         }
                         Rectangle { height: 1px; background: Theme.divider; }
                         HorizontalLayout {
