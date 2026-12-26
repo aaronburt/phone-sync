@@ -6,4 +6,9 @@
     <item name="connection_relay_user" type="id" />
     <item name="connection_relay_password" type="id" />
     <item name="connection_relay_prefix" type="id" />
+    <item name="ha_address" type="id" />
+    <item name="ha_user" type="id" />
+    <item name="ha_password" type="id" />
+    <item name="ha_name" type="id" />
+    <item name="ha_certificate_password" type="id" />
 </resources>

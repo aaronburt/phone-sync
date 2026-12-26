@@ -20,9 +20,11 @@ object Ringer {
 
     private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
+
+    val ringing: Boolean get() = player != null
     private var volumeBefore: Int? = null
 
-    fun start(context: Context): String? {
+    fun start(context: Context, ringMs: Long = RING_MS): String? {
         val app = context.applicationContext
         if (player != null) stop(app)
         val sound = RingtoneManager.getActualDefaultRingtoneUri(app, RingtoneManager.TYPE_ALARM)
@@ -47,7 +49,7 @@ object Ringer {
         player = next
         turnUp(app)
         showStop(app)
-        handler.postDelayed({ stop(app) }, RING_MS)
+        handler.postDelayed({ stop(app) }, ringMs)
         return null
     }
 
@@ -61,6 +63,7 @@ object Ringer {
         volumeBefore = null
         context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         Sender.send(context, JSONObject().put("type", "ring_stopped"))
+        HomeAssistant.refresh(context)
     }
 
     private fun turnUp(context: Context) {
