@@ -25,7 +25,7 @@ watching the network can still see that the two devices talk, when, and how much
 - **Start with Windows**: a switch in Settings, and a checkbox in the installer. Started this way, only the tray icon shows.
 - **Phone status**: battery, charging and Wi-Fi/mobile data show in the sidebar.
 - **Per-app filter** on the phone: Choose apps turns off the apps whose notifications should not be sent.
-- **Two battery modes** on the phone. **On trigger** (the default) sends when a notification or call arrives and when the screen comes on, and lets the phone sleep in between; the PC shows "Last seen ..." while it is quiet. **Always On (Power Hungry)** checks in every 30 seconds and holds the phone awake to do it.
+- **Three battery modes** on the phone. **Automatic** stays connected like Always On while the phone is charging; on battery it checks in every 30 seconds only while the screen is on and lets the phone sleep when it is off; at 20% or below, or in Battery Saver, it behaves like On trigger. **On trigger** (the default) sends when a notification or call arrives and when the screen comes on, and lets the phone sleep in between; the PC shows "Last seen ..." while it is quiet. **Always On (Power Hungry)** checks in every 30 seconds and holds the phone awake to do it.
 - **Clipboard**, off until both sides turn it on. Text copied on the PC lands on the phone's clipboard within a few seconds in Always On (the phone asks the PC every 3 seconds), or when you next turn the screen on in On trigger. Android does not let an app read the clipboard in the background, so the other way is by hand: Share > PhoneSync, or the Send clipboard button in the app, and it lands on the PC's clipboard.
 
 ## Relay (optional)
@@ -88,7 +88,7 @@ Phone to PC: `POST /events`, the encrypted text being JSON `{"events": [ ... ]}`
 
 | type | fields |
 | --- | --- |
-| `hello` | `phone`, `share` (`notifications`, `calls`, `clipboard`: booleans), `battery` (percent), `charging` (boolean), `network` (`wifi`, `mobile`, `ethernet`, `other`, `none`), `paused` (boolean, only sent when true: the phone's master switch is on, so every `share` flag is false and `battery`/`network` are left out), `mode` (`on_trigger`, or absent for Always On). Sent every 30 seconds in Always On, else when the screen or app comes on |
+| `hello` | `phone`, `share` (`notifications`, `calls`, `clipboard`: booleans), `battery` (percent), `charging` (boolean), `network` (`wifi`, `mobile`, `ethernet`, `other`, `none`), `paused` (boolean, only sent when true: the phone's master switch is on, so every `share` flag is false and `battery`/`network` are left out), `mode` (`on_trigger` when the phone may go quiet, or absent while it is holding itself awake). Sent every 30 seconds while staying connected or checking in, else when the screen or app comes on |
 | `notifications_snapshot` | `notifications`: list of the objects below, without `type` |
 | `notification_posted` | `key`, `package`, `app`, `title`, `text`, `time` (ms since epoch) |
 | `notification_removed` | `key` |

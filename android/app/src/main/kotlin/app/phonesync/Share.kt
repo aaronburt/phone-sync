@@ -9,6 +9,7 @@ object Share {
     const val CLIPBOARD = "share_clipboard"
     private const val PAUSED = "paused"
     private const val ALWAYS_ON = "always_on"
+    private const val MODE = "power_mode"
 
     @Volatile
     var onPauseChange: (() -> Unit)? = null
@@ -23,12 +24,22 @@ object Share {
         prefs(context).edit().putBoolean(name, on).apply()
     }
 
-    fun alwaysOn(context: Context): Boolean = prefs(context).getBoolean(ALWAYS_ON, false)
+    fun mode(context: Context): Mode {
+        val saved = prefs(context).getString(MODE, null)
+        return Mode.entries.firstOrNull { it.name == saved }
+            ?: if (prefs(context).getBoolean(ALWAYS_ON, false)) Mode.ALWAYS else Mode.TRIGGER
+    }
 
-    fun setAlwaysOn(context: Context, on: Boolean) {
-        if (on == alwaysOn(context)) return
-        prefs(context).edit().putBoolean(ALWAYS_ON, on).apply()
-        SyncLog.add(if (on) "mode: Always On" else "mode: on trigger")
+    fun setMode(context: Context, mode: Mode) {
+        if (mode == mode(context)) return
+        prefs(context).edit().putString(MODE, mode.name).apply()
+        SyncLog.add(
+            when (mode) {
+                Mode.AUTO -> "mode: Automatic"
+                Mode.TRIGGER -> "mode: on trigger"
+                Mode.ALWAYS -> "mode: Always On"
+            },
+        )
         KeepAlive.applyMode(context)
         SyncService.instance?.resync()
     }
