@@ -75,6 +75,7 @@ class KeepAlive : Service() {
             checkIn(this)
         }
         Commands.ensure(this)
+        Relay.ensure(this)
         SyncLog.add("running in the background")
         return START_STICKY
     }
@@ -84,6 +85,7 @@ class KeepAlive : Service() {
     override fun onDestroy() {
         instance = null
         Commands.stop()
+        Relay.stop()
         Ringer.stop(this)
         unregisterReceiver(screenOn)
         handler.removeCallbacksAndMessages(null)

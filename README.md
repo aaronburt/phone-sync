@@ -1,10 +1,12 @@
 # PhoneSync
 
 Shows your Android phone's notifications (including SMS and RCS) and call log on a Windows PC,
-and lets the PC dismiss, reply to and ring it, over the local network. No cloud, no accounts, no analytics.
+and lets the PC dismiss, reply to and ring it, over the local network, or through your own MQTT broker when
+the two can't reach each other. No third-party cloud, no analytics.
 
 **Everything sent between the phone and the PC is encrypted** with a key that only travels in the pairing
-QR code, shown on the PC's screen and read by the phone's camera. It is AES-128-GCM over plain HTTP. Someone
+QR code, shown on the PC's screen and read by the phone's camera. It is AES-128-GCM over plain HTTP on the
+local network, and the same inside TLS through a relay. Someone
 watching the network can still see that the two devices talk, when, and how much.
 
 ## Layout
@@ -25,6 +27,28 @@ watching the network can still see that the two devices talk, when, and how much
 - **Per-app filter** on the phone: Choose apps turns off the apps whose notifications should not be sent.
 - **Two battery modes** on the phone. **On trigger** (the default) sends when a notification or call arrives and when the screen comes on, and lets the phone sleep in between; the PC shows "Last seen ..." while it is quiet. **Always On (Power Hungry)** checks in every 30 seconds and holds the phone awake to do it.
 - **Clipboard**, off until both sides turn it on. Text copied on the PC lands on the phone's clipboard within a few seconds in Always On (the phone asks the PC every 3 seconds), or when you next turn the screen on in On trigger. Android does not let an app read the clipboard in the background, so the other way is by hand: Share > PhoneSync, or the Send clipboard button in the app, and it lands on the PC's clipboard.
+
+## Relay (optional)
+
+Any MQTT 5 broker reachable over TLS with a publicly trusted certificate will do, such as Mosquitto 2.1.4 or
+later. No plugins or topic rules are needed. A small `mosquitto.conf`:
+
+```
+listener 8883
+certfile /etc/mosquitto/certs/fullchain.pem
+keyfile /etc/mosquitto/certs/privkey.pem
+password_file /etc/mosquitto/passwd
+```
+
+Create the login with `mosquitto_passwd -c /etc/mosquitto/passwd phonesync`, and add `persistence true` if
+messages waiting for a device should survive a broker restart. Port 443 gets through more public Wi-Fi.
+
+On the PC, open **Settings** and fill in **Relay** (`mqtts://host:port`, username, password). The phone receives
+these settings, encrypted, the next time it is on the same network as the PC. The phone tries the PC directly
+first and uses the broker only when that fails.
+
+The broker sees IP addresses, timing, message sizes and topic names, not contents. Windows 10 has no TLS 1.3,
+so a PC on Windows 10 needs a broker that also accepts TLS 1.2.
 
 ## Run the desktop app
 
@@ -74,6 +98,18 @@ The phone also asks for the PC's clipboard: `POST /clipboard`, the encrypted tex
 
 For commands the phone keeps one request open: `POST /commands`, the encrypted text being the id of the last command it got (`0` at first). The PC answers as soon as it has something, or after 9 minutes, with an encrypted JSON `{"commands": [ ... ]}` bound to the request's nonce like the clipboard reply. Each command has an `id` and a `type`: `dismiss` (`key`, `time`), `reply` (`key`, `text`), `ring` or `stop_ring`. The phone reports back on `/events` with `command_result` (`id`, `ok`, `error`) for replies and rings, and `ring_stopped`. `hello` carries `control: true` and a notification carries `reply: true` when it can be answered.
 
+Through the relay, the PC and phone share one login and use the topics `<prefix>/<id>/to-pc` and
+`<prefix>/<id>/to-phone`, where `<id>` is the first 16 bytes, in hex, of SHA-256 of `phonesync relay topic `
+followed by the key. Each MQTT payload is sealed like a request body, with `relay to-pc` or `relay to-phone`
+as the additional authenticated data. The text is four parts separated by line breaks: the time sent (ms, and
+always rising), the time it expires, the kind (`events`, `commands` or `clipboard`) and the body, which is the
+same as over HTTP. A receiver drops anything not newer than the last one it took, or past its expiry. A `hello`
+on its own is sent with QoS 0 so it is never queued, everything else with QoS 1. The `resync` command, sent when
+the PC app starts, asks the phone to send everything again.
+
+The PC hands the relay settings to the phone in an `X-Relay` header on its reply to `/events`: base64 of
+JSON (`host`, `port`, `user`, `password`, `prefix`, or `{}` when off), sealed like the clipboard reply.
+
 Pairing link in the QR code: `phonesync://pair?h=<IPv4 address>:<port>&s=<32 hex characters>`.
 
 ## Releases
@@ -104,7 +140,7 @@ Each app is built and released on its own by GitHub Actions, with its own `Major
 - To update, run the newer installer over the old one. It closes the running app, replaces the program
   and leaves your saved files alone, so the phone stays paired.
 - The app saves everything in one folder, `%APPDATA%\PhoneSync` (code: `desktop/src/config.rs`). Today that
-  is the file `secret` (the pairing key). Neither an upgrade nor an uninstall deletes it; uninstalling
+  includes the file `secret` (the pairing key) and, with a relay, `relay` (its address and login). Neither an upgrade nor an uninstall deletes it; uninstalling
   asks whether to delete it too, and the answer defaults to no. A silent uninstall always keeps it.
 - The bare `.exe` and the installed copy share the same key. A key saved by a version from before encryption
   (the file `key`) was sent in the clear, so it is deleted and the phone has to be paired again.
