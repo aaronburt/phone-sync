@@ -40,13 +40,15 @@ class KeepAlive : Service() {
     }
 
     private val screenOn = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = checkIn(context)
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_USER_PRESENT) Ringer.stop(context) else checkIn(context)
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_USER_PRESENT) })
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -60,6 +62,10 @@ class KeepAlive : Service() {
             Share.setPaused(this, !Share.paused(this))
             return START_STICKY
         }
+        if (intent?.action == ACTION_STOP_RING) {
+            Ringer.stop(this)
+            return START_STICKY
+        }
         handler.removeCallbacksAndMessages(null)
         if (Share.alwaysOn(this)) {
             handler.post(helloTick)
@@ -68,6 +74,7 @@ class KeepAlive : Service() {
             if (lock.isHeld) lock.release()
             checkIn(this)
         }
+        Commands.ensure(this)
         SyncLog.add("running in the background")
         return START_STICKY
     }
@@ -76,6 +83,8 @@ class KeepAlive : Service() {
 
     override fun onDestroy() {
         instance = null
+        Commands.stop()
+        Ringer.stop(this)
         unregisterReceiver(screenOn)
         handler.removeCallbacksAndMessages(null)
         if (lock.isHeld) lock.release()
@@ -87,6 +96,7 @@ class KeepAlive : Service() {
         private const val CHANNEL_ID = "keepalive"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_TOGGLE_PAUSE = "app.phonesync.TOGGLE_PAUSE"
+        private const val ACTION_STOP_RING = "app.phonesync.STOP_RING"
         private const val HELLO_MS = 30_000L
         private const val CLIPBOARD_MS = 3_000L
         private const val LOCK_MS = 120_000L
@@ -100,6 +110,12 @@ class KeepAlive : Service() {
 
         @Volatile
         var onConnectionChange: (() -> Unit)? = null
+
+        val running: Boolean get() = instance != null
+
+        fun stopRingIntent(context: Context): PendingIntent = PendingIntent.getService(
+            context, 2, Intent(context, KeepAlive::class.java).setAction(ACTION_STOP_RING), PendingIntent.FLAG_IMMUTABLE,
+        )
 
         fun report(ok: Boolean) {
             if (ok == connected) return

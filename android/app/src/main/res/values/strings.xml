@@ -71,4 +71,7 @@
     <string name="log_no_heartbeat">The PC has not answered yet.</string>
     <string name="log_empty">Nothing yet</string>
     <string name="back_action">Back</string>
+    <string name="ring_channel">Ring my phone</string>
+    <string name="ring_title">Your PC is ringing this phone</string>
+    <string name="ring_stop">Stop</string>
 </resources>

@@ -30,10 +30,10 @@ http.request("http://127.0.0.1:47821/events", options, (reply) => process.exit(r
 '
 node -e "$send" "$key" <<JSON
 {"events": [
-  {"type": "hello", "phone": "Pixel 8", "battery": 78, "charging": true, "network": "wifi", "share": {"notifications": true, "calls": true, "clipboard": true}},
+  {"type": "hello", "phone": "Pixel 8", "control": true, "battery": 78, "charging": true, "network": "wifi", "share": {"notifications": true, "calls": true, "clipboard": true}},
   {"type": "notifications_snapshot", "notifications": [
-    {"key": "1", "package": "com.google.android.apps.messaging", "app": "Messages", "title": "Sam", "text": "Are we still on for dinner at 7?", "time": $((now - 2 * min))},
-    {"key": "2", "package": "com.whatsapp", "app": "WhatsApp", "title": "Family", "text": "Mum: Photos from the weekend are in the album now", "time": $((now - 14 * min))},
+    {"key": "1", "package": "com.google.android.apps.messaging", "app": "Messages", "title": "Sam", "text": "Are we still on for dinner at 7?", "reply": true, "time": $((now - 2 * min))},
+    {"key": "2", "package": "com.whatsapp", "app": "WhatsApp", "title": "Family", "text": "Mum: Photos from the weekend are in the album now", "reply": true, "time": $((now - 14 * min))},
     {"key": "3", "package": "com.google.android.gm", "app": "Gmail", "title": "Your order has shipped", "text": "Order #48211 is on its way and should arrive on Thursday.", "time": $((now - 55 * min))},
     {"key": "4", "package": "com.google.android.calendar", "app": "Calendar", "title": "Dentist", "text": "Tomorrow at 9:30", "time": $((now - 3 * 60 * min))},
     {"key": "5", "package": "com.android.chrome", "app": "Chrome", "title": "Download complete", "text": "boarding-pass.pdf", "time": $((now - 26 * 60 * min))}

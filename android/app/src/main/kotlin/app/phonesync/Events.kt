@@ -16,6 +16,7 @@ fun helloEvent(context: Context): JSONObject {
     val hello = JSONObject()
         .put("type", "hello")
         .put("phone", Build.MODEL)
+        .put("control", true)
         .put("share", JSONObject()
             .put("notifications", Share.get(context, Share.NOTIFICATIONS))
             .put("calls", Share.get(context, Share.CALLS))
@@ -58,6 +59,7 @@ fun notificationJson(context: Context, sbn: StatusBarNotification): JSONObject {
         .put("title", extras.getCharSequence("android.title")?.toString() ?: "")
         .put("text", text?.toString() ?: "")
         .put("time", sbn.postTime)
+        .put("reply", replyTarget(sbn.notification) != null)
 }
 
 fun skipReason(context: Context, sbn: StatusBarNotification): String? {

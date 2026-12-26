@@ -2,6 +2,7 @@
 
 mod base64;
 mod code;
+mod commands;
 mod config;
 mod json;
 mod pairing;
@@ -15,6 +16,7 @@ mod state;
 mod sys;
 mod update;
 
+use commands::Action;
 use slint::{Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use state::State;
 use std::net::TcpListener;
@@ -25,6 +27,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 slint::include_modules!();
 
 const HTTP_PORT: u16 = 47821;
+const MAX_REPLY_CHARS: usize = 2000;
 
 type Shared = Arc<Mutex<State>>;
 type UpdateFound = (String, Option<String>);
@@ -48,6 +51,8 @@ fn main() {
     let clipboard_on = Arc::new(AtomicBool::new(config::flag("clipboard", false)));
     let echo = Arc::new(Mutex::new(String::new()));
 
+    let queue = Arc::new(commands::Queue::new(commands::HOLD));
+
     let paired_path = config::file("paired");
     state.lock().unwrap().paired = paired_path.exists();
 
@@ -55,6 +60,14 @@ fn main() {
         Ok(listener) => {
             let (state, weak, key) = (state.clone(), ui.as_weak(), key.clone());
             let (clipboard_on, echo) = (clipboard_on.clone(), echo.clone());
+            let command_source: server::CommandSource = {
+                let (state, queue) = (state.clone(), queue.clone());
+                Arc::new(move |ack| {
+                    state.lock().unwrap().last_seen = Some(std::time::Instant::now());
+                    queue.wait(ack)
+                })
+            };
+            let queue = queue.clone();
             let source: server::ClipboardSource = {
                 let (state, clipboard_on) = (state.clone(), clipboard_on.clone());
                 Arc::new(move |after| {
@@ -72,6 +85,13 @@ fn main() {
                     let was_paired = s.paired;
                     s.apply(body)?;
                     s.paired = s.paired || s.last_seen.is_some();
+                    for result in s.take_results() {
+                        queue.finish(result.id, result.ok, &result.error);
+                    }
+                    if s.take_ring_stopped() {
+                        queue.ring_stopped();
+                    }
+                    s.notifications.retain(|n| !queue.dismissing(&n.key, n.time_ms));
                     (s.paired && !was_paired, s.take_toasts(), s.take_phone_clipboard())
                 };
                 if let Some(text) = from_phone.filter(|_| clipboard_on.load(Ordering::SeqCst)) {
@@ -106,21 +126,72 @@ fn main() {
                     }
                 }
                 let state = state.clone();
-                let _ = weak.upgrade_in_event_loop(move |ui| refresh(&ui, &state));
+                let queue = queue.clone();
+                let _ = weak.upgrade_in_event_loop(move |ui| refresh(&ui, &state, &queue));
                 Ok(())
             });
-            std::thread::spawn(move || server::serve(listener, key, handler, source));
+            std::thread::spawn(move || server::serve(listener, key, handler, source, command_source));
         }
         Err(e) => error = format!("Can't listen on port {HTTP_PORT}: {e}"),
     }
 
     ui.set_error_text(error.into());
     ui.on_clear_notifications({
-        let (state, weak) = (state.clone(), ui.as_weak());
+        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
         move || {
-            state.lock().unwrap().notifications.clear();
+            {
+                let mut s = state.lock().unwrap();
+                let cleared = std::mem::take(&mut s.notifications);
+                if s.can_control {
+                    for n in cleared {
+                        queue.push(Action::Dismiss { key: n.key, time_ms: n.time_ms });
+                    }
+                }
+            }
             if let Some(ui) = weak.upgrade() {
-                refresh(&ui, &state);
+                refresh(&ui, &state, &queue);
+            }
+        }
+    });
+    ui.on_dismiss({
+        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
+        move |key| {
+            {
+                let mut s = state.lock().unwrap();
+                if let Some(at) = s.notifications.iter().position(|n| n.key == key.as_str()) {
+                    let n = s.notifications.remove(at);
+                    if s.can_control {
+                        queue.push(Action::Dismiss { key: n.key, time_ms: n.time_ms });
+                    }
+                }
+            }
+            if let Some(ui) = weak.upgrade() {
+                refresh(&ui, &state, &queue);
+            }
+        }
+    });
+    ui.on_send_reply({
+        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
+        move |key, text| {
+            let text: String = text.trim().chars().take(MAX_REPLY_CHARS).collect();
+            if text.is_empty() {
+                return;
+            }
+            state.lock().unwrap().replied(&key, &text);
+            queue.push(Action::Reply { key: key.into(), text });
+            if let Some(ui) = weak.upgrade() {
+                ui.set_reply_key("".into());
+                ui.set_reply_text("".into());
+                refresh(&ui, &state, &queue);
+            }
+        }
+    });
+    ui.on_ring_clicked({
+        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
+        move || {
+            queue.push(if queue.ringing() { Action::StopRing } else { Action::Ring });
+            if let Some(ui) = weak.upgrade() {
+                refresh(&ui, &state, &queue);
             }
         }
     });
@@ -128,7 +199,7 @@ fn main() {
     let seen_path = config::file("missed_seen");
     state.lock().unwrap().missed_seen_ms = std::fs::read_to_string(&seen_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     ui.on_mark_calls_seen({
-        let (state, weak) = (state.clone(), ui.as_weak());
+        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
         move || {
             let mark = state.lock().unwrap().mark_missed_seen();
             if let Err(e) = std::fs::write(&seen_path, mark.to_string()) {
@@ -137,15 +208,15 @@ fn main() {
                 }
             }
             if let Some(ui) = weak.upgrade() {
-                refresh(&ui, &state);
+                refresh(&ui, &state, &queue);
             }
         }
     });
     ui.on_filters_changed({
-        let (state, weak) = (state.clone(), ui.as_weak());
+        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
         move || {
             if let Some(ui) = weak.upgrade() {
-                refresh(&ui, &state);
+                refresh(&ui, &state, &queue);
             }
         }
     });
@@ -312,11 +383,19 @@ fn main() {
     });
 
     let timer = slint::Timer::default();
-    timer.start(slint::TimerMode::Repeated, Duration::from_secs(5), {
-        let (state, weak) = (state.clone(), ui.as_weak());
+    timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), {
+        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
+        let ticks = std::cell::Cell::new(0u32);
+        let shown = std::cell::RefCell::new((String::new(), String::new(), false));
         move || {
             if let Some(ui) = weak.upgrade() {
-                refresh(&ui, &state);
+                ticks.set(ticks.get().wrapping_add(1));
+                let now = (queue.ring_status(), queue.reply_status(), queue.ringing());
+                let changed = *shown.borrow() != now;
+                *shown.borrow_mut() = now;
+                if changed || ticks.get().is_multiple_of(3) {
+                    refresh(&ui, &state, &queue);
+                }
             }
         }
     });
@@ -337,7 +416,7 @@ fn main() {
         });
     });
 
-    refresh(&ui, &state);
+    refresh(&ui, &state, &queue);
     let _shots = shot::start_if_requested(&ui);
     let _timers = (&timer, &clipboard_timer);
     if !(std::env::args().any(|a| a == "--background") && !first_run) {
@@ -383,7 +462,7 @@ fn qr_image(text: &str) -> Image {
     Image::from_rgba8(buffer)
 }
 
-fn refresh(ui: &MainWindow, state: &Shared) {
+fn refresh(ui: &MainWindow, state: &Shared, queue: &commands::Queue) {
     let s = state.lock().unwrap();
     let now = now_ms();
 
@@ -409,6 +488,8 @@ fn refresh(ui: &MainWindow, state: &Shared) {
         .filter(|n| app_filter == ALL_APPS || n.app == app_filter)
         .filter(|n| search.is_empty() || [&n.app, &n.title, &n.text].iter().any(|f| f.to_lowercase().contains(&search)))
         .map(|n| NotifItem {
+            key: n.key.clone().into(),
+            can_reply: s.can_control && n.can_reply,
             app: n.app.clone().into(),
             title: one_line(&n.title).into(),
             text: one_line(&n.text).into(),
@@ -456,6 +537,10 @@ fn refresh(ui: &MainWindow, state: &Shared) {
     ui.set_show_notifications(!s.hides_notifications);
     ui.set_show_calls(!s.hides_calls);
     ui.set_paired(s.paired);
+    ui.set_can_ring(s.can_control && !s.paused && s.reachable());
+    ui.set_ringing(queue.ringing());
+    ui.set_ring_status(queue.ring_status().into());
+    ui.set_reply_status(queue.reply_status().into());
     if s.paired && ui.get_tab() == 2 {
         ui.set_tab(3);
     }
