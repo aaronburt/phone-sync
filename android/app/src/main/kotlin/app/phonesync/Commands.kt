@@ -109,6 +109,11 @@ object Commands {
 
     private fun carryOut(context: Context, command: JSONObject) {
         val type = command.getString("type")
+        if (type == "locate" && !Share.paused(context)) {
+            SyncLog.add("from the PC: $type")
+            Locator.find(context, command.getLong("id"))
+            return
+        }
         val error = if (Share.paused(context)) {
             "sharing is paused on the phone"
         } else {
@@ -122,7 +127,7 @@ object Commands {
             }
         }
         SyncLog.add("from the PC: $type${error?.let { ", $it" } ?: ""}")
-        if (type == "reply" || type == "ring") {
+        if (type == "reply" || type == "ring" || type == "locate") {
             val result = JSONObject().put("type", "command_result").put("id", command.getLong("id")).put("ok", error == null)
             Sender.send(context, result.put("error", error ?: ""))
         }

@@ -30,7 +30,8 @@ http.request("http://127.0.0.1:47821/events", options, (reply) => process.exit(r
 '
 node -e "$send" "$key" <<JSON
 {"events": [
-  {"type": "hello", "phone": "Pixel 8", "control": true, "battery": 78, "charging": true, "network": "wifi", "share": {"notifications": true, "calls": true, "clipboard": true}},
+  {"type": "hello", "phone": "Pixel 8", "control": true, "battery": 78, "charging": true, "network": "wifi", "share": {"notifications": true, "calls": true, "clipboard": true, "location": true}},
+  {"type": "location", "lat": 51.4779, "lon": -0.0015, "accuracy": 20, "time": $((now - 2 * min))},
   {"type": "notifications_snapshot", "notifications": [
     {"key": "1", "package": "com.google.android.apps.messaging", "app": "Messages", "title": "Sam", "text": "Are we still on for dinner at 7?", "reply": true, "time": $((now - 2 * min))},
     {"key": "2", "package": "com.whatsapp", "app": "WhatsApp", "title": "Family", "text": "Mum: Photos from the weekend are in the album now", "reply": true, "time": $((now - 14 * min))},

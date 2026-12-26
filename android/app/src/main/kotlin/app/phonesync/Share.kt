@@ -7,6 +7,7 @@ object Share {
     const val CALLS = "share_calls"
     const val CONTACTS = "share_contacts"
     const val CLIPBOARD = "share_clipboard"
+    const val LOCATION = "share_location"
     private const val PAUSED = "paused"
     private const val ALWAYS_ON = "always_on"
     private const val MODE = "power_mode"
@@ -18,7 +19,7 @@ object Share {
 
     fun get(context: Context, name: String): Boolean = !paused(context) && stored(context, name)
 
-    fun stored(context: Context, name: String): Boolean = prefs(context).getBoolean(name, name != CLIPBOARD)
+    fun stored(context: Context, name: String): Boolean = prefs(context).getBoolean(name, name != CLIPBOARD && name != LOCATION)
 
     fun set(context: Context, name: String, on: Boolean) {
         prefs(context).edit().putBoolean(name, on).apply()

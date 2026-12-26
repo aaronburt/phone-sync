@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const TABS: [&str; 4] = ["notifications", "calls", "settings", "pairing"];
+const TABS: [&str; 5] = ["notifications", "calls", "settings", "pairing", "find"];
 
 pub fn start_if_requested(ui: &MainWindow) -> Option<slint::Timer> {
     let folder = PathBuf::from(std::env::var_os("PHONESYNC_SHOTS")?);
@@ -30,7 +30,12 @@ pub fn start_if_requested(ui: &MainWindow) -> Option<slint::Timer> {
             return;
         }
         if n % 2 == 0 {
-            ui.set_tab(if TABS[tab] == "notifications" { 0 } else if TABS[tab] == "calls" { 1 } else { 3 });
+            ui.set_tab(match TABS[tab] {
+                "notifications" => 0,
+                "calls" => 1,
+                "find" => 4,
+                _ => 3,
+            });
             ui.set_show_code(TABS[tab] == "pairing");
             if TABS[tab] == "pairing" {
                 ui.invoke_show_pair();

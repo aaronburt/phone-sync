@@ -51,6 +51,14 @@ pub struct CommandResult {
     pub error: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Location {
+    pub lat: f64,
+    pub lon: f64,
+    pub accuracy_m: f64,
+    pub time_ms: i64,
+}
+
 #[derive(Default)]
 pub struct State {
     pub icons: HashMap<String, Icon>,
@@ -68,6 +76,8 @@ pub struct State {
     pub battery: Option<(i64, bool)>,
     pub network: String,
     pub phone_shares_clipboard: bool,
+    pub phone_shares_location: bool,
+    pub location: Option<Location>,
     pub can_control: bool,
     results: Vec<CommandResult>,
     ring_stopped: bool,
@@ -111,7 +121,12 @@ impl State {
                 self.on_trigger = e.str_field("mode") == "on_trigger";
                 self.can_control = e.get("control").and_then(Value::as_bool).unwrap_or(false);
                 self.phone_shares_clipboard = share.and_then(|s| s.get("clipboard")).and_then(Value::as_bool).unwrap_or(false);
+                self.phone_shares_location = share.and_then(|s| s.get("location")).and_then(Value::as_bool).unwrap_or(false);
+                if !self.phone_shares_location && !self.paused {
+                    self.location = None;
+                }
             }
+            "location" => self.location = Some(location(e)?),
             "notifications_snapshot" => {
                 let items = e.get("notifications").and_then(Value::as_array).ok_or("missing notifications")?;
                 self.notifications = items.iter().map(notification).collect();
@@ -246,6 +261,17 @@ fn picture(e: &Value) -> Result<Icon, String> {
     Ok(Icon { side: side as u32, rgba })
 }
 
+fn location(e: &Value) -> Result<Location, String> {
+    let number = |name: &str| e.get(name).and_then(Value::as_f64).filter(|n| n.is_finite());
+    let (Some(lat), Some(lon)) = (number("lat"), number("lon")) else {
+        return Err("location without coordinates".into());
+    };
+    if lat.abs() > 90.0 || lon.abs() > 180.0 {
+        return Err("location out of range".into());
+    }
+    Ok(Location { lat, lon, accuracy_m: number("accuracy").unwrap_or(0.0).max(0.0), time_ms: e.int_field("time") })
+}
+
 fn notification(v: &Value) -> Notification {
     Notification {
         key: v.str_field("key"),
@@ -305,6 +331,21 @@ mod tests {
         s.apply(&events(r#"{"type":"hello","phone":"P"}"#)).unwrap();
         s.last_seen = Some(long_ago);
         assert!(!s.on_trigger && !s.reachable());
+    }
+
+    #[test]
+    fn a_location_is_kept_until_the_phone_stops_sharing_it() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"hello","phone":"P","share":{"location":true}}"#)).unwrap();
+        assert!(s.phone_shares_location && s.location.is_none());
+        s.apply(&events(r#"{"type":"location","lat":51.4779,"lon":-0.0015,"accuracy":12.5,"time":1000}"#)).unwrap();
+        assert_eq!(s.location, Some(Location { lat: 51.4779, lon: -0.0015, accuracy_m: 12.5, time_ms: 1000 }));
+        assert!(s.apply(&events(r#"{"type":"location","lat":91,"lon":0}"#)).is_err());
+        assert!(s.apply(&events(r#"{"type":"location","lat":0}"#)).is_err());
+        s.apply(&events(r#"{"type":"hello","phone":"P","paused":true,"share":{"location":false}}"#)).unwrap();
+        assert!(s.location.is_some());
+        s.apply(&events(r#"{"type":"hello","phone":"P","share":{"location":false}}"#)).unwrap();
+        assert!(s.location.is_none());
     }
 
     #[test]

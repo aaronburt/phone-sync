@@ -5,6 +5,7 @@ pub const HOLD: Duration = Duration::from_secs(9 * 60);
 const DISMISS_LIFE: Duration = Duration::from_secs(24 * 60 * 60);
 const REPLY_LIFE: Duration = Duration::from_secs(2 * 60);
 const RING_LIFE: Duration = Duration::from_secs(60);
+const LOCATE_LIFE: Duration = Duration::from_secs(90);
 const RING_LENGTH: Duration = Duration::from_secs(60);
 const NOTE_LIFE: Duration = Duration::from_secs(30);
 
@@ -14,6 +15,7 @@ pub enum Action {
     Reply { key: String, text: String },
     Ring,
     StopRing,
+    Locate,
 }
 
 struct Pending {
@@ -47,6 +49,7 @@ struct Inner {
     ringing_until: Option<Instant>,
     ring_note: Note,
     reply_note: Note,
+    locate_note: Note,
 }
 
 impl Inner {
@@ -58,6 +61,7 @@ impl Inner {
             match p.action {
                 Action::Reply { .. } => self.reply_note.set("No answer from the phone. Check it before sending again.", NOTE_LIFE),
                 Action::Ring => self.ring_note.set("The phone didn't answer", NOTE_LIFE),
+                Action::Locate => self.locate_note.set("The phone didn't answer", NOTE_LIFE),
                 Action::Dismiss { .. } | Action::StopRing => {}
             }
         }
@@ -77,6 +81,7 @@ impl Pending {
             Action::Reply { key, text } => format!(r#"{{"id":{id},"type":"reply","key":{},"text":{}}}"#, quote(key), quote(text)),
             Action::Ring => format!(r#"{{"id":{id},"type":"ring"}}"#),
             Action::StopRing => format!(r#"{{"id":{id},"type":"stop_ring"}}"#),
+            Action::Locate => format!(r#"{{"id":{id},"type":"locate"}}"#),
         }
     }
 }
@@ -127,6 +132,11 @@ impl Queue {
                 inner.ring_note.set("Calling your phone...", RING_LIFE);
                 RING_LIFE
             }
+            Action::Locate => {
+                inner.pending.retain(|p| p.action != Action::Locate);
+                inner.locate_note.set("Asking your phone where it is...", LOCATE_LIFE);
+                LOCATE_LIFE
+            }
             Action::StopRing => {
                 inner.pending.retain(|p| p.action != Action::Ring);
                 inner.ringing_until = None;
@@ -175,6 +185,8 @@ impl Queue {
                 inner.ring_note.set("Your phone is ringing", RING_LENGTH);
             }
             Action::Ring => inner.ring_note.set(format!("Can't ring: {error}"), NOTE_LIFE),
+            Action::Locate if ok => inner.locate_note = Note::default(),
+            Action::Locate => inner.locate_note.set(format!("Can't find the phone: {error}"), NOTE_LIFE),
             Action::Dismiss { .. } | Action::StopRing => {}
         }
     }
@@ -192,6 +204,14 @@ impl Queue {
     pub fn ringing(&self) -> bool {
         let inner = self.lock();
         inner.ringing_until.is_some_and(|t| Instant::now() < t) || inner.pending.iter().any(|p| p.action == Action::Ring)
+    }
+
+    pub fn locating(&self) -> bool {
+        self.lock().pending.iter().any(|p| p.action == Action::Locate)
+    }
+
+    pub fn locate_status(&self) -> String {
+        self.lock().locate_note.current().to_string()
     }
 
     pub fn ring_status(&self) -> String {
@@ -287,6 +307,18 @@ mod tests {
         let id = commands(&q.wait(0))[0].int_field("id");
         q.finish(id, false, "that notification is gone");
         assert_eq!(q.reply_status(), "Reply not sent: that notification is gone");
+    }
+
+    #[test]
+    fn a_locate_is_pending_until_the_phone_answers() {
+        let q = quick();
+        q.push(Action::Locate);
+        assert!(q.locating());
+        let list = commands(&q.wait(0));
+        assert_eq!(list[0].str_field("type"), "locate");
+        q.finish(list[0].int_field("id"), false, "location is turned off on the phone");
+        assert!(!q.locating());
+        assert_eq!(q.locate_status(), "Can't find the phone: location is turned off on the phone");
     }
 
     #[test]

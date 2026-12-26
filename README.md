@@ -20,6 +20,7 @@ watching the network can still see that the two devices talk, when, and how much
 - **Dismiss on the PC** (the cross on a notification, or Clear all) clears it on the phone too.
 - **Reply from the PC** through the notification's own reply button, so it works for any app that offers one. PhoneSync itself sends no SMS.
 - **Ring my phone** plays the alarm sound at full alarm volume for up to a minute, even on silent. Stop it from the PC, from the phone's notification or by unlocking the phone.
+- **Find my phone** shows where the phone is on an OpenStreetMap map inside the PC app. It is off until you turn it on in the phone app and allow location **all the time**, and the phone only looks up its location when the PC asks. Map tiles come from `tile.openstreetmap.org`, loaded only while you look at the map, so OpenStreetMap sees the PC's IP address and roughly which area is shown. Tiles are cached in `%APPDATA%\PhoneSync\tiles` for up to 30 days. The location itself is not saved on the PC.
 - **Windows notifications** for new phone notifications and missed calls (Settings can turn this off).
 - **Tray**: closing the window keeps PhoneSync in the tray (right-click: Open, Start with Windows, Quit). Starting it again shows the window.
 - **Start with Windows**: a switch in Settings, and a checkbox in the installer. Started this way, only the tray icon shows.
@@ -88,18 +89,19 @@ Phone to PC: `POST /events`, the encrypted text being JSON `{"events": [ ... ]}`
 
 | type | fields |
 | --- | --- |
-| `hello` | `phone`, `share` (`notifications`, `calls`, `clipboard`: booleans), `battery` (percent), `charging` (boolean), `network` (`wifi`, `mobile`, `ethernet`, `other`, `none`), `paused` (boolean, only sent when true: the phone's master switch is on, so every `share` flag is false and `battery`/`network` are left out), `mode` (`on_trigger` when the phone may go quiet, or absent while it is holding itself awake). Sent every 30 seconds while staying connected or checking in, else when the screen or app comes on |
+| `hello` | `phone`, `share` (`notifications`, `calls`, `clipboard`, `location`: booleans), `battery` (percent), `charging` (boolean), `network` (`wifi`, `mobile`, `ethernet`, `other`, `none`), `paused` (boolean, only sent when true: the phone's master switch is on, so every `share` flag is false and `battery`/`network` are left out), `mode` (`on_trigger` when the phone may go quiet, or absent while it is holding itself awake). Sent every 30 seconds while staying connected or checking in, else when the screen or app comes on |
 | `notifications_snapshot` | `notifications`: list of the objects below, without `type` |
 | `notification_posted` | `key`, `package`, `app`, `title`, `text`, `time` (ms since epoch) |
 | `notification_removed` | `key` |
 | `app_icon` | `package`, `size`, `rgba` (base64 of `size` x `size` RGBA pixels) |
 | `contact_photo` | `number` (as in the call log), `size`, `rgba` |
 | `clipboard` | `text`: put on the PC's clipboard, if the PC has clipboard sharing on |
+| `location` | `lat`, `lon` (degrees), `accuracy` (metres), `time` (when the phone was there, ms since epoch) |
 | `calls_snapshot` | `calls`: list of `{id, kind, name, number, start, duration}`; `kind` is incoming, outgoing, missed or rejected; `start` in ms, `duration` in seconds |
 
 The phone also asks for the PC's clipboard: `POST /clipboard`, the encrypted text being empty the first time and then the id it last got. The PC answers 200 with an encrypted body, whose additional authenticated data is `reply ` followed by the request's nonce. It holds the newest id, and after a line break the text when there is something newer (never on the first question, so old text is not pasted).
 
-For commands the phone keeps one request open: `POST /commands`, the encrypted text being the id of the last command it got (`0` at first). The PC answers as soon as it has something, or after 9 minutes, with an encrypted JSON `{"commands": [ ... ]}` bound to the request's nonce like the clipboard reply. Each command has an `id` and a `type`: `dismiss` (`key`, `time`), `reply` (`key`, `text`), `ring` or `stop_ring`. The phone reports back on `/events` with `command_result` (`id`, `ok`, `error`) for replies and rings, and `ring_stopped`. `hello` carries `control: true` and a notification carries `reply: true` when it can be answered.
+For commands the phone keeps one request open: `POST /commands`, the encrypted text being the id of the last command it got (`0` at first). The PC answers as soon as it has something, or after 9 minutes, with an encrypted JSON `{"commands": [ ... ]}` bound to the request's nonce like the clipboard reply. Each command has an `id` and a `type`: `dismiss` (`key`, `time`), `reply` (`key`, `text`), `ring`, `stop_ring` or `locate`. The phone reports back on `/events` with `command_result` (`id`, `ok`, `error`) for replies, rings and locates (a `location` event goes with it), and `ring_stopped`. `hello` carries `control: true` and a notification carries `reply: true` when it can be answered.
 
 Through the relay, the PC and phone share one login and use the topics `<prefix>/<id>/to-pc` and
 `<prefix>/<id>/to-phone`, where `<id>` is the first 16 bytes, in hex, of SHA-256 of `phonesync relay topic `

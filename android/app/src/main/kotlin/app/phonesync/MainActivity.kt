@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var callSwitch: Switch
     private lateinit var contactSwitch: Switch
     private lateinit var clipboardSwitch: Switch
+    private lateinit var locationSwitch: Switch
     private lateinit var autoChoice: RadioButton
     private lateinit var triggerChoice: RadioButton
     private lateinit var alwaysChoice: RadioButton
@@ -104,6 +105,11 @@ class MainActivity : Activity() {
             Share.set(this, Share.CLIPBOARD, on)
             SyncService.instance?.resync()
         }
+        locationSwitch = toggle { on ->
+            Share.set(this, Share.LOCATION, on)
+            if (on && !Locator.granted(this)) askForLocation()
+            SyncService.instance?.resync()
+        }
         val appsRow = ui.row(R.drawable.ic_apps, getString(R.string.apps_title), "", ui.chevron()) { AppsActivity.open(this) }
         appsSummary = ui.help(appsRow)
         column.addView(ui.label(getString(R.string.section_share)))
@@ -113,6 +119,7 @@ class MainActivity : Activity() {
             ui.switchRow(R.drawable.ic_call, getString(R.string.share_calls_title), getString(R.string.share_calls_help), callSwitch),
             ui.switchRow(R.drawable.ic_person, getString(R.string.share_contacts_title), getString(R.string.share_contacts_help), contactSwitch),
             ui.switchRow(R.drawable.ic_clipboard, getString(R.string.share_clipboard_title), getString(R.string.share_clipboard_help), clipboardSwitch),
+            ui.switchRow(R.drawable.ic_location, getString(R.string.share_location_title), getString(R.string.share_location_help), locationSwitch),
             ui.row(R.drawable.ic_send, getString(R.string.clipboard_send_button), null, iconTint = c.accent, titleColor = c.accent) { sendClipboard() },
         ))
 
@@ -169,8 +176,43 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == BACKGROUND_LOCATION_REQUEST && Build.VERSION.SDK_INT >= 29 && grantResults.isNotEmpty() && !Locator.granted(this) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        ) {
+            openAppSettings()
+        }
+        if (requestCode == LOCATION_REQUEST && grantResults.isNotEmpty()) {
+            when {
+                Locator.foregroundGranted(this) -> if (!Locator.granted(this)) askForBackgroundLocation()
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION) -> openAppSettings()
+            }
+        }
         refresh()
         SyncService.instance?.resync()
+    }
+
+    private fun askForLocation() {
+        if (Locator.foregroundGranted(this)) {
+            askForBackgroundLocation()
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_REQUEST)
+        }
+    }
+
+    private fun askForBackgroundLocation() {
+        if (Build.VERSION.SDK_INT < 29) return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.location_dialog_title)
+            .setMessage(R.string.location_dialog_message)
+            .setPositiveButton(R.string.location_dialog_action) { _, _ ->
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), BACKGROUND_LOCATION_REQUEST)
+            }
+            .setNegativeButton(R.string.cancel_action, null)
+            .show()
+    }
+
+    private fun openAppSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
 
     private fun chooseMode(mode: Mode) {
@@ -196,6 +238,7 @@ class MainActivity : Activity() {
         callSwitch.isChecked = Share.stored(this, Share.CALLS) && callLogAccess()
         contactSwitch.isChecked = Share.stored(this, Share.CONTACTS) && Contacts.granted(this)
         clipboardSwitch.isChecked = Share.stored(this, Share.CLIPBOARD)
+        locationSwitch.isChecked = Share.stored(this, Share.LOCATION) && Locator.granted(this)
         val mode = Share.mode(this)
         autoChoice.isChecked = mode == Mode.AUTO
         triggerChoice.isChecked = mode == Mode.TRIGGER
@@ -316,5 +359,10 @@ class MainActivity : Activity() {
 
     private fun toggle(onChange: (Boolean) -> Unit) = Switch(this).apply {
         setOnCheckedChangeListener { _, on -> if (!refreshing) onChange(on) }
+    }
+
+    private companion object {
+        const val LOCATION_REQUEST = 4
+        const val BACKGROUND_LOCATION_REQUEST = 5
     }
 }

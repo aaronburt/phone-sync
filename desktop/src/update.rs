@@ -98,7 +98,11 @@ pub fn install(installer_url: &str) -> Result<(), String> {
 }
 
 pub fn open(url: &str) {
-    let _ = if cfg!(windows) { Command::new("explorer").arg(url).spawn() } else { Command::new("xdg-open").arg(url).spawn() };
+    let _ = if cfg!(windows) {
+        Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn()
+    } else {
+        Command::new("xdg-open").arg(url).spawn()
+    };
 }
 
 #[cfg(test)]
