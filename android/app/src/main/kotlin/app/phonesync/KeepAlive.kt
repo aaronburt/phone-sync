@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -24,9 +25,12 @@ class KeepAlive : Service() {
         }
     }
 
-    private val helloTick = object : Runnable {
+    private var current = Level.SLEEP
+
+    private val helloTick: Runnable = object : Runnable {
         override fun run() {
-            lock.acquire(LOCK_MS)
+            if (follow()) return
+            if (current == Level.HELD) lock.acquire(LOCK_MS)
             Sender.send(this@KeepAlive, helloEvent(this@KeepAlive))
             handler.postDelayed(this, HELLO_MS)
         }
@@ -34,21 +38,60 @@ class KeepAlive : Service() {
 
     private val clipboardTick = object : Runnable {
         override fun run() {
-            if (Share.get(this@KeepAlive, Share.CLIPBOARD)) Clipboard.poll(this@KeepAlive)
+            val wanted = current == Level.HELD || connected == true
+            if (wanted && Share.get(this@KeepAlive, Share.CLIPBOARD)) Clipboard.poll(this@KeepAlive)
             handler.postDelayed(this, CLIPBOARD_MS)
         }
     }
 
-    private val screenOn = object : BroadcastReceiver() {
+    private val powerChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_USER_PRESENT) Ringer.stop(context) else checkIn(context)
+            if (intent.action == Intent.ACTION_USER_PRESENT) {
+                Ringer.stop(context)
+                return
+            }
+            val changed = follow()
+            if (!changed && current == Level.SLEEP && intent.action == Intent.ACTION_SCREEN_ON) checkIn(context)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_USER_PRESENT) })
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        registerReceiver(powerChanges, filter)
+    }
+
+    private fun follow(restart: Boolean = false): Boolean {
+        val next = level(this)
+        if (!restart && next == current) return false
+        current = next
+        handler.removeCallbacksAndMessages(null)
+        if (next != Level.HELD && lock.isHeld) lock.release()
+        if (Share.mode(this) == Mode.AUTO) {
+            SyncLog.add(
+                when (next) {
+                    Level.HELD -> "auto: charging, staying connected"
+                    Level.LIVE -> "auto: checking in while the screen is on"
+                    Level.SLEEP -> "auto: letting the phone sleep"
+                },
+            )
+        }
+        if (next == Level.SLEEP) {
+            checkIn(this)
+        } else {
+            handler.post(helloTick)
+            handler.post(clipboardTick)
+        }
+        refreshNotification()
+        return true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -66,14 +109,7 @@ class KeepAlive : Service() {
             Ringer.stop(this)
             return START_STICKY
         }
-        handler.removeCallbacksAndMessages(null)
-        if (Share.alwaysOn(this)) {
-            handler.post(helloTick)
-            handler.post(clipboardTick)
-        } else {
-            if (lock.isHeld) lock.release()
-            checkIn(this)
-        }
+        follow(restart = true)
         Commands.ensure(this)
         Relay.ensure(this)
         SyncLog.add("running in the background")
@@ -87,7 +123,7 @@ class KeepAlive : Service() {
         Commands.stop()
         Relay.stop()
         Ringer.stop(this)
-        unregisterReceiver(screenOn)
+        unregisterReceiver(powerChanges)
         handler.removeCallbacksAndMessages(null)
         if (lock.isHeld) lock.release()
         SyncLog.add("stopped running in the background")
@@ -132,8 +168,22 @@ class KeepAlive : Service() {
             service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(service, connected == true))
         }
 
+        fun level(context: Context): Level {
+            val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val power = context.getSystemService(PowerManager::class.java)
+            val raw = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            return powerLevel(
+                Share.mode(context),
+                plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0,
+                percent = if (raw >= 0 && scale > 0) raw * 100 / scale else null,
+                saver = power.isPowerSaveMode,
+                screenOn = power.isInteractive,
+            )
+        }
+
         fun checkIn(context: Context) {
-            if (Share.alwaysOn(context) || PcStore.get(context) == null) return
+            if (level(context) == Level.HELD || PcStore.get(context) == null) return
             Sender.send(context, helloEvent(context))
             if (Share.get(context, Share.CLIPBOARD)) Clipboard.poll(context)
         }
@@ -164,7 +214,7 @@ class KeepAlive : Service() {
             val text = when {
                 paused -> R.string.keepalive_paused
                 ok -> R.string.keepalive_connected
-                Share.alwaysOn(context) -> R.string.keepalive_waiting
+                level(context) != Level.SLEEP -> R.string.keepalive_waiting
                 else -> R.string.keepalive_unreachable
             }
             return Notification.Builder(context, CHANNEL_ID)

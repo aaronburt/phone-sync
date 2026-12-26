@@ -32,6 +32,8 @@
     <string name="keepalive_waiting">Can\'t reach your PC, trying again</string>
     <string name="keepalive_unreachable">Can\'t reach your PC</string>
     <string name="section_mode">Battery</string>
+    <string name="mode_auto_title">Automatic</string>
+    <string name="mode_auto_help">Stays connected while charging. On battery, checks in while the screen is on and lets the phone sleep when it is off. At 20% or in Battery Saver, sends only on triggers</string>
     <string name="mode_trigger_title">On trigger</string>
     <string name="mode_trigger_help">Sends when a notification or call arrives, and when you turn the screen on. The PC shows when it last heard from the phone. Text copied on the PC arrives when you wake the phone</string>
     <string name="mode_always_title">Always On (Power Hungry)</string>

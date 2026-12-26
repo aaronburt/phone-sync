@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var callSwitch: Switch
     private lateinit var contactSwitch: Switch
     private lateinit var clipboardSwitch: Switch
+    private lateinit var autoChoice: RadioButton
     private lateinit var triggerChoice: RadioButton
     private lateinit var alwaysChoice: RadioButton
     private lateinit var appsSummary: TextView
@@ -115,12 +116,14 @@ class MainActivity : Activity() {
             ui.row(R.drawable.ic_send, getString(R.string.clipboard_send_button), null, iconTint = c.accent, titleColor = c.accent) { sendClipboard() },
         ))
 
+        autoChoice = RadioButton(this).apply { isClickable = false }
         triggerChoice = RadioButton(this).apply { isClickable = false }
         alwaysChoice = RadioButton(this).apply { isClickable = false }
         column.addView(ui.label(getString(R.string.section_mode)))
         column.addView(ui.card(
-            ui.row(null, getString(R.string.mode_trigger_title), getString(R.string.mode_trigger_help), triggerChoice) { chooseMode(false) },
-            ui.row(null, getString(R.string.mode_always_title), getString(R.string.mode_always_help), alwaysChoice) { chooseMode(true) },
+            ui.row(null, getString(R.string.mode_auto_title), getString(R.string.mode_auto_help), autoChoice) { chooseMode(Mode.AUTO) },
+            ui.row(null, getString(R.string.mode_trigger_title), getString(R.string.mode_trigger_help), triggerChoice) { chooseMode(Mode.TRIGGER) },
+            ui.row(null, getString(R.string.mode_always_title), getString(R.string.mode_always_help), alwaysChoice) { chooseMode(Mode.ALWAYS) },
         ))
 
         updateButton = ui.pill(getString(R.string.update_check_button)) { checkForUpdate() }
@@ -170,8 +173,8 @@ class MainActivity : Activity() {
         SyncService.instance?.resync()
     }
 
-    private fun chooseMode(alwaysOn: Boolean) {
-        Share.setAlwaysOn(this, alwaysOn)
+    private fun chooseMode(mode: Mode) {
+        Share.setMode(this, mode)
         refresh()
     }
 
@@ -193,8 +196,10 @@ class MainActivity : Activity() {
         callSwitch.isChecked = Share.stored(this, Share.CALLS) && callLogAccess()
         contactSwitch.isChecked = Share.stored(this, Share.CONTACTS) && Contacts.granted(this)
         clipboardSwitch.isChecked = Share.stored(this, Share.CLIPBOARD)
-        triggerChoice.isChecked = !Share.alwaysOn(this)
-        alwaysChoice.isChecked = Share.alwaysOn(this)
+        val mode = Share.mode(this)
+        autoChoice.isChecked = mode == Mode.AUTO
+        triggerChoice.isChecked = mode == Mode.TRIGGER
+        alwaysChoice.isChecked = mode == Mode.ALWAYS
         val turnedOff = Apps.blocked(this).size
         appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else resources.getQuantityString(R.plurals.apps_summary_some, turnedOff, turnedOff)
         refreshing = false

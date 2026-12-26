@@ -21,7 +21,7 @@ fun helloEvent(context: Context): JSONObject {
             .put("notifications", Share.get(context, Share.NOTIFICATIONS))
             .put("calls", Share.get(context, Share.CALLS))
             .put("clipboard", Share.get(context, Share.CLIPBOARD)))
-    if (!Share.alwaysOn(context)) hello.put("mode", "on_trigger")
+    if (KeepAlive.level(context) != Level.HELD) hello.put("mode", "on_trigger")
     if (Share.paused(context)) return hello.put("paused", true)
     hello.put("network", networkKind(context))
     val battery = context.getSystemService(BatteryManager::class.java)
