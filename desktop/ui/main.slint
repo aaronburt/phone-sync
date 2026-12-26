@@ -31,6 +31,8 @@ export struct NotifItem {
     icon: image,
     has-icon: bool,
     code: string,
+    key: string,
+    can-reply: bool,
 }
 
 export struct CallItem {
@@ -217,6 +219,16 @@ export component MainWindow inherits Window {
     in-out property <bool> toasts: true;
     in-out property <bool> copy-codes;
     in-out property <bool> clipboard;
+    in property <bool> can-ring;
+    in property <bool> ringing;
+    in property <string> ring-status;
+    in property <string> reply-status;
+    in-out property <string> reply-key;
+    in-out property <string> reply-text;
+    property <string> reply-to;
+    callback dismiss(string);
+    callback send-reply(string, string);
+    callback ring-clicked();
     callback copy-code(string);
     callback copy-codes-toggled(bool);
     callback clipboard-toggled(bool);
@@ -270,6 +282,25 @@ export component MainWindow inherits Window {
                             color: Theme.text-3;
                             overflow: elide;
                         }
+                    }
+                }
+
+                if root.can-ring: VerticalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        height: 34px;
+                        border-width: 1px;
+                        border-color: root.ringing ? Theme.accent : Theme.border-strong;
+                        border-radius: 6px;
+                        background: root.ringing ? Theme.accent-bg : (ring.has-hover ? Theme.hover : Theme.raised);
+                        Text { text: root.ringing ? "Stop ringing" : "Ring my phone"; font-size: 13px; color: root.ringing ? Theme.accent-text : Theme.text; }
+                        ring := TouchArea { clicked => { root.ring-clicked(); } }
+                    }
+                    if root.ring-status != "": Text {
+                        text: root.ring-status;
+                        font-size: 12px;
+                        color: Theme.text-3;
+                        wrap: word-wrap;
                     }
                 }
 
@@ -388,15 +419,33 @@ export component MainWindow inherits Window {
                                     horizontal-stretch: 1;
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        alignment: start;
                                         Text { text: n.app; font-size: 12px; font-weight: 600; color: Theme.text; }
                                         Text { text: n.when; font-size: 12px; color: Theme.text-3; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Rectangle {
+                                            width: 22px;
+                                            height: 18px;
+                                            border-radius: 4px;
+                                            background: close.has-hover ? Theme.divider : transparent;
+                                            Text { text: "\u{2715}"; font-size: 12px; color: Theme.text-3; }
+                                            close := TouchArea { clicked => { root.dismiss(n.key); } }
+                                        }
                                     }
                                     Text { text: n.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; wrap: no-wrap; }
                                     Text { text: n.text; font-size: 14px; color: Theme.text-2; wrap: word-wrap; overflow: elide; max-height: 68px; }
-                                    if n.code != "": HorizontalLayout {
+                                    if n.code != "" || n.can-reply: HorizontalLayout {
                                         alignment: start;
-                                        Rectangle {
+                                        spacing: 8px;
+                                        if n.can-reply: Chip {
+                                            label: "Reply";
+                                            active: root.reply-key == n.key;
+                                            clicked => {
+                                                if root.reply-key != n.key { root.reply-text = ""; }
+                                                root.reply-key = n.key;
+                                                root.reply-to = (n.title != "" ? n.title + " on " : "") + n.app;
+                                            }
+                                        }
+                                        if n.code != "": Rectangle {
                                             border-radius: 6px;
                                             background: Theme.accent-bg;
                                             HorizontalLayout {
@@ -404,7 +453,7 @@ export component MainWindow inherits Window {
                                                 padding-right: 10px;
                                                 padding-top: 6px;
                                                 padding-bottom: 6px;
-                                                Text { text: "Copy code " + n.code; color: Theme.accent-text; font-size: 12px; font-weight: 600; }
+                                                Text { text: "Copy code " + n.code; color: Theme.accent-text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
                                             }
                                             TouchArea { clicked => { root.copy-code(n.code); } }
                                         }
@@ -412,6 +461,39 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            if root.tab == 0 && root.reply-status != "": Text {
+                text: root.reply-status;
+                font-size: 13px;
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+
+            if root.tab == 0 && root.reply-key != "": Card {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    Text {
+                        text: "Reply to " + root.reply-to;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text-2;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit {
+                            placeholder-text: "Type a reply and press Enter";
+                            text <=> root.reply-text;
+                            horizontal-stretch: 1;
+                            init => { self.focus(); }
+                            accepted(t) => { root.send-reply(root.reply-key, t); }
+                        }
+                        Chip { label: "Send"; active: true; clicked => { root.send-reply(root.reply-key, root.reply-text); } }
+                        Chip { label: "Cancel"; clicked => { root.reply-key = ""; root.reply-text = ""; } }
                     }
                 }
             }

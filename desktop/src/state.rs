@@ -18,6 +18,7 @@ pub struct Notification {
     pub title: String,
     pub text: String,
     pub time_ms: i64,
+    pub can_reply: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +44,13 @@ pub struct Icon {
     pub rgba: Vec<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandResult {
+    pub id: i64,
+    pub ok: bool,
+    pub error: String,
+}
+
 #[derive(Default)]
 pub struct State {
     pub icons: HashMap<String, Icon>,
@@ -60,6 +68,10 @@ pub struct State {
     pub battery: Option<(i64, bool)>,
     pub network: String,
     pub phone_shares_clipboard: bool,
+    pub can_control: bool,
+    results: Vec<CommandResult>,
+    ring_stopped: bool,
+    own_replies: Vec<(String, String)>,
     phone_clipboard: Option<String>,
     pub pc_clipboard: Option<(i64, String)>,
     toasts: Vec<Toast>,
@@ -97,6 +109,7 @@ impl State {
                 self.battery = e.get("battery").and_then(Value::as_f64).map(|p| (p as i64, e.get("charging").and_then(Value::as_bool).unwrap_or(false)));
                 self.network = e.str_field("network");
                 self.on_trigger = e.str_field("mode") == "on_trigger";
+                self.can_control = e.get("control").and_then(Value::as_bool).unwrap_or(false);
                 self.phone_shares_clipboard = share.and_then(|s| s.get("clipboard")).and_then(Value::as_bool).unwrap_or(false);
             }
             "notifications_snapshot" => {
@@ -106,7 +119,8 @@ impl State {
             }
             "notification_posted" => {
                 let n = notification(e);
-                if !self.notifications.iter().any(|old| old.key == n.key && old.title == n.title && old.text == n.text) {
+                let echo = self.own_replies.iter().any(|(key, text)| *key == n.key && *text == n.text);
+                if !echo && !self.notifications.iter().any(|old| old.key == n.key && old.title == n.title && old.text == n.text) {
                     let title = if n.title.is_empty() { n.app.clone() } else { format!("{}: {}", n.app, n.title) };
                     let code = crate::code::one_time_code(&format!("{} {}", n.title, n.text));
                     self.toasts.push(Toast { title, text: n.text.clone(), code });
@@ -157,6 +171,12 @@ impl State {
                 }
                 self.calls = calls;
             }
+            "command_result" => self.results.push(CommandResult {
+                id: e.int_field("id"),
+                ok: e.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                error: e.str_field("error"),
+            }),
+            "ring_stopped" => self.ring_stopped = true,
             other => return Err(format!("unknown event type {other:?}")),
         }
         Ok(())
@@ -176,6 +196,21 @@ impl State {
             _ => None,
         };
         [battery.as_deref(), network].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn take_results(&mut self) -> Vec<CommandResult> {
+        std::mem::take(&mut self.results)
+    }
+
+    pub fn take_ring_stopped(&mut self) -> bool {
+        std::mem::take(&mut self.ring_stopped)
+    }
+
+    pub fn replied(&mut self, key: &str, text: &str) {
+        self.own_replies.push((key.to_string(), text.to_string()));
+        if self.own_replies.len() > 20 {
+            self.own_replies.remove(0);
+        }
     }
 
     pub fn take_phone_clipboard(&mut self) -> Option<String> {
@@ -219,6 +254,7 @@ fn notification(v: &Value) -> Notification {
         title: v.str_field("title"),
         text: v.str_field("text"),
         time_ms: v.int_field("time"),
+        can_reply: v.get("reply").and_then(Value::as_bool).unwrap_or(false),
     }
 }
 
@@ -365,6 +401,30 @@ mod tests {
         let keys: Vec<_> = s.notifications.iter().map(|n| n.key.as_str()).collect();
         assert_eq!(keys, ["a", "b"]);
         assert_eq!(s.notifications[0].text, "hi again");
+    }
+
+    #[test]
+    fn what_the_phone_can_do_and_how_commands_went() {
+        let mut s = State::default();
+        s.apply(&events(r#"{"type":"hello","phone":"P"}"#)).unwrap();
+        assert!(!s.can_control);
+        s.apply(&events(r#"{"type":"hello","phone":"P","control":true}"#)).unwrap();
+        assert!(s.can_control);
+        s.apply(&events(r#"{"type":"notification_posted","key":"a","title":"Sam","text":"hi","reply":true}"#)).unwrap();
+        assert!(s.notifications[0].can_reply);
+        s.apply(&events(r#"{"type":"command_result","id":7,"ok":false,"error":"gone"},{"type":"ring_stopped"}"#)).unwrap();
+        assert_eq!(s.take_results(), [CommandResult { id: 7, ok: false, error: "gone".into() }]);
+        assert!(s.take_ring_stopped() && !s.take_ring_stopped());
+    }
+
+    #[test]
+    fn a_reply_coming_back_from_the_phone_is_not_announced() {
+        let mut s = State::default();
+        s.replied("a", "on my way");
+        s.apply(&events(r#"{"type":"notification_posted","key":"a","app":"Msgs","title":"Sam","text":"on my way"}"#)).unwrap();
+        assert!(s.take_toasts().is_empty());
+        s.apply(&events(r#"{"type":"notification_posted","key":"a","app":"Msgs","title":"Sam","text":"great"}"#)).unwrap();
+        assert_eq!(s.take_toasts().len(), 1);
     }
 
     #[test]

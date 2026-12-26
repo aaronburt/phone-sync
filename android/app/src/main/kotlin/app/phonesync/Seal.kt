@@ -28,13 +28,14 @@ object Seal {
 
     fun replyContext(request: ByteArray): ByteArray = "reply ".toByteArray() + request.copyOfRange(0, NONCE_BYTES)
 
-    fun post(connection: HttpURLConnection, key: String, path: String, plain: ByteArray): ByteArray {
+    fun post(connection: HttpURLConnection, key: String, path: String, plain: ByteArray, configure: () -> Unit = {}): ByteArray {
         val time = System.currentTimeMillis()
         val body = seal(key, "$path $time".toByteArray(), plain)
         connection.requestMethod = "POST"
         connection.doOutput = true
         connection.connectTimeout = 3000
         connection.readTimeout = 3000
+        configure()
         connection.setFixedLengthStreamingMode(body.size)
         connection.setRequestProperty("Content-Type", "application/octet-stream")
         connection.setRequestProperty("X-Time", time.toString())

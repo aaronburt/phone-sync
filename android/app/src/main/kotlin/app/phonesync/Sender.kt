@@ -54,6 +54,7 @@ object Sender {
             val code = connection.responseCode
             KeepAlive.report(code in 200..299)
             if (code in 200..299) {
+                Commands.ensure(context)
                 val run = connection.getHeaderField("X-PC-Run")
                 val restarted = run != null && pcRun != null && run != pcRun
                 if (run != null) pcRun = run

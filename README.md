@@ -1,7 +1,7 @@
 # PhoneSync
 
 Shows your Android phone's notifications (including SMS and RCS) and call log on a Windows PC,
-read-only, over the local network. No cloud, no accounts, no analytics.
+and lets the PC dismiss, reply to and ring it, over the local network. No cloud, no accounts, no analytics.
 
 **Everything sent between the phone and the PC is encrypted** with a key that only travels in the pairing
 QR code, shown on the PC's screen and read by the phone's camera. It is AES-128-GCM over plain HTTP. Someone
@@ -15,6 +15,9 @@ watching the network can still see that the two devices talk, when, and how much
 ## What it does
 
 - **Notifications and call log** from the phone, on the PC. Contact names and photos in the call log when the phone is allowed to read contacts.
+- **Dismiss on the PC** (the cross on a notification, or Clear all) clears it on the phone too.
+- **Reply from the PC** through the notification's own reply button, so it works for any app that offers one. PhoneSync itself sends no SMS.
+- **Ring my phone** plays the alarm sound at full alarm volume for up to a minute, even on silent. Stop it from the PC, from the phone's notification or by unlocking the phone.
 - **Windows notifications** for new phone notifications and missed calls (Settings can turn this off).
 - **Tray**: closing the window keeps PhoneSync in the tray (right-click: Open, Start with Windows, Quit). Starting it again shows the window.
 - **Start with Windows**: a switch in Settings, and a checkbox in the installer. Started this way, only the tray icon shows.
@@ -81,6 +84,8 @@ Phone to PC: `POST /events`, the encrypted text being JSON `{"events": [ ... ]}`
 | `calls_snapshot` | `calls`: list of `{id, kind, name, number, start, duration}`; `kind` is incoming, outgoing, missed or rejected; `start` in ms, `duration` in seconds |
 
 The phone also asks for the PC's clipboard: `POST /clipboard`, the encrypted text being empty the first time and then the id it last got. The PC answers 200 with an encrypted body, whose additional authenticated data is `reply ` followed by the request's nonce. It holds the newest id, and after a line break the text when there is something newer (never on the first question, so old text is not pasted).
+
+For commands the phone keeps one request open: `POST /commands`, the encrypted text being the id of the last command it got (`0` at first). The PC answers as soon as it has something, or after 9 minutes, with an encrypted JSON `{"commands": [ ... ]}` bound to the request's nonce like the clipboard reply. Each command has an `id` and a `type`: `dismiss` (`key`, `time`), `reply` (`key`, `text`), `ring` or `stop_ring`. The phone reports back on `/events` with `command_result` (`id`, `ok`, `error`) for replies and rings, and `ring_stopped`. `hello` carries `control: true` and a notification carries `reply: true` when it can be answered.
 
 Pairing link in the QR code: `phonesync://pair?h=<IPv4 address>:<port>&s=<32 hex characters>`.
 

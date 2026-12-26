@@ -40,6 +40,7 @@ object Share {
         prefs(context).edit().putBoolean(PAUSED, on).apply()
         SyncLog.add(if (on) "sharing paused" else "sharing resumed")
         KeepAlive.refreshNotification()
+        if (on) Commands.stop() else Commands.ensure(context)
         SyncService.instance?.resync()
         onPauseChange?.invoke()
     }

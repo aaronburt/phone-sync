@@ -16,8 +16,11 @@ pub type Handler = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 pub type ClipboardSource = Arc<dyn Fn(Option<i64>) -> (i64, Option<String>) + Send + Sync>;
 
+pub type CommandSource = Arc<dyn Fn(i64) -> String + Send + Sync>;
+
 enum Request {
     Events(String),
+    Commands(i64, String, Vec<u8>),
     Clipboard(Option<i64>, String, Vec<u8>),
 }
 
@@ -28,17 +31,17 @@ fn run_id() -> u128 {
     *RUN.get_or_init(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()))
 }
 
-pub fn serve(listener: TcpListener, key: Key, handler: Handler, clipboard: ClipboardSource) {
+pub fn serve(listener: TcpListener, key: Key, handler: Handler, clipboard: ClipboardSource, commands: CommandSource) {
     let seen = Arc::new(Seen::default());
     for stream in listener.incoming().flatten() {
-        let (key, handler, clipboard, seen) = (key.clone(), handler.clone(), clipboard.clone(), seen.clone());
+        let (key, handler, clipboard, commands, seen) = (key.clone(), handler.clone(), clipboard.clone(), commands.clone(), seen.clone());
         std::thread::spawn(move || {
-            let _ = handle(stream, &key, &seen, &handler, &clipboard);
+            let _ = handle(stream, &key, &seen, &handler, &clipboard, &commands);
         });
     }
 }
 
-fn handle(mut stream: TcpStream, key: &Key, seen: &Seen, handler: &Handler, clipboard: &ClipboardSource) -> std::io::Result<()> {
+fn handle(mut stream: TcpStream, key: &Key, seen: &Seen, handler: &Handler, clipboard: &ClipboardSource, commands: &CommandSource) -> std::io::Result<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     match read_request(&mut stream, key, seen) {
@@ -52,14 +55,19 @@ fn handle(mut stream: TcpStream, key: &Key, seen: &Seen, handler: &Handler, clip
                 Some(text) => format!("{id}\n{text}"),
                 None => id.to_string(),
             };
-            let Some(body) = seal::seal(&key, &reply_context(&nonce), plain.as_bytes()) else {
-                return write!(stream, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-            };
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())?;
-            stream.write_all(&body)
+            write_sealed(&mut stream, &key, &nonce, &plain)
         }
+        Ok(Request::Commands(ack, key, nonce)) => write_sealed(&mut stream, &key, &nonce, &commands(ack)),
         Err(status) => write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
     }
+}
+
+fn write_sealed(stream: &mut TcpStream, key: &str, nonce: &[u8], plain: &str) -> std::io::Result<()> {
+    let Some(body) = seal::seal(key, &reply_context(nonce), plain.as_bytes()) else {
+        return write!(stream, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    };
+    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())?;
+    stream.write_all(&body)
 }
 
 fn reply_context(nonce: &[u8]) -> Vec<u8> {
@@ -100,6 +108,7 @@ fn read_request(stream: &mut TcpStream, key: &Key, seen: &Seen) -> Result<Reques
     let path = match request_line {
         "POST /events HTTP/1.1" => "/events",
         "POST /clipboard HTTP/1.1" => "/clipboard",
+        "POST /commands HTTP/1.1" => "/commands",
         _ => return Err("404 Not Found"),
     };
     let mut length: Option<usize> = None;
@@ -142,6 +151,10 @@ fn read_request(stream: &mut TcpStream, key: &Key, seen: &Seen) -> Result<Reques
     if path == "/events" {
         return Ok(Request::Events(plain));
     }
+    if path == "/commands" {
+        let ack = plain.parse().map_err(|_| "400 Bad Request")?;
+        return Ok(Request::Commands(ack, key, nonce.to_vec()));
+    }
     let after = if plain.is_empty() { None } else { Some(plain.parse().map_err(|_| "400 Bad Request")?) };
     Ok(Request::Clipboard(after, key, nonce.to_vec()))
 }
@@ -171,7 +184,8 @@ mod tests {
         });
         let key: Key = Arc::new(Mutex::new(KEY.to_string()));
         let clipboard: ClipboardSource = Arc::new(|after| (7, after.filter(|&id| id < 7).map(|_| "from the pc".to_string())));
-        std::thread::spawn(move || serve(listener, key, handler, clipboard));
+        let commands: CommandSource = Arc::new(|ack| format!("after {ack}"));
+        std::thread::spawn(move || serve(listener, key, handler, clipboard, commands));
         (port, seen)
     }
 
@@ -250,6 +264,19 @@ mod tests {
         assert_eq!(get_clipboard(port, "3"), "7\nfrom the pc");
         assert_eq!(get_clipboard(port, "7"), "7");
         let wrong = sealed("ffffffffffffffffffffffffffffffff", "/clipboard", now_ms(), "");
+        assert_eq!(send(port, &wrong), "HTTP/1.1 401 Unauthorized");
+    }
+
+    #[test]
+    fn serves_commands_encrypted_to_a_phone_with_the_key() {
+        let (port, _) = start();
+        let request = sealed(KEY, "/commands", now_ms(), "41");
+        let head = find(&request, b"\r\n\r\n").unwrap() + 4;
+        let (status, body) = exchange(port, &request);
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let plain = seal::open(KEY, &reply_context(&request[head..head + seal::NONCE_BYTES]), &body).unwrap();
+        assert_eq!(plain, b"after 41");
+        let wrong = sealed("ffffffffffffffffffffffffffffffff", "/commands", now_ms(), "41");
         assert_eq!(send(port, &wrong), "HTTP/1.1 401 Unauthorized");
     }
 
