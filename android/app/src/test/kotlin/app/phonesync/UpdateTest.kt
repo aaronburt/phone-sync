@@ -40,8 +40,8 @@ class UpdateTest {
     }
 
     @Test
-    fun eachBuildAsksForItsOwnApk() {
-        assertEquals("${Push.APK_PREFIX}1.2.apk", Update.apkName("1.2"))
+    fun asksForTheApkTheReleaseWorkflowPublishes() {
+        assertEquals("phonesync-android-v1.2.apk", Update.apkName("1.2"))
     }
 
     @Test

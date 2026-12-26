@@ -23,19 +23,6 @@ watching the network can still see that the two devices talk, when, and how much
 - **Two battery modes** on the phone. **On trigger** (the default) sends when a notification or call arrives and when the screen comes on, and lets the phone sleep in between; the PC shows "Last seen ..." while it is quiet. **Always On (Power Hungry)** checks in every 30 seconds and holds the phone awake to do it.
 - **Clipboard**, off until both sides turn it on. Text copied on the PC lands on the phone's clipboard within a few seconds in Always On (the phone asks the PC every 3 seconds), or when you next turn the screen on in On trigger. Android does not let an app read the clipboard in the background, so the other way is by hand: Share > PhoneSync, or the Send clipboard button in the app, and it lands on the PC's clipboard.
 
-## Standard and FCM builds
-
-The Android app comes in two builds with the same app ID and signing key, so one installs over the other.
-
-- **Standard** (`phonesync-android-vX.Y.apk`): no Google libraries.
-- **FCM** (`phonesync-fcm-android-vX.Y.apk`): adds Firebase Cloud Messaging, so that a wake-up message can
-  make a sleeping phone send its current state. Google sees that a wake-up was sent and when. Nothing sends
-  wake-ups yet; that is the planned relay's job. The push token is written to the Activity log.
-
-To build the FCM one with your own Firebase project, put its `google-services.json` in `android/app/src/fcm/`
-(CI writes it from the `GOOGLE_SERVICES_JSON` secret). The file's values end up inside the APK. Without it the
-build still compiles, but never registers for messages.
-
 ## Run the desktop app
 
 ```
@@ -48,7 +35,7 @@ firewall on Private networks when asked. `cargo test` runs the unit tests (JSON,
 
 ## Build the Android app
 
-Open `android/` in Android Studio, or run `gradle assembleStandardDebug` (or `assembleFcmDebug`) with the Android SDK installed.
+Open `android/` in Android Studio, or run `gradle assembleDebug` with the Android SDK installed.
 Install the APK, then in the app:
 
 1. Open notification access settings and turn PhoneSync on. On Android 13+ a sideloaded app
