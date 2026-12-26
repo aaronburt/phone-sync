@@ -62,7 +62,7 @@ object Update {
         return if (bestKey > current) best else null
     }
 
-    fun apkName(version: String): String = "${Push.APK_PREFIX}$version.apk"
+    fun apkName(version: String): String = "phonesync-android-v$version.apk"
 
     private fun apkUrl(release: org.json.JSONObject, version: String): String? {
         val assets = release.optJSONArray("assets") ?: return null

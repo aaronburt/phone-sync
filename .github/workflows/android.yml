@@ -53,42 +53,23 @@ jobs:
             echo "::warning::No signing key set: this APK can't be installed over a release APK"
           fi
 
-      - name: Load the Firebase config
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/src/fcm/google-services.json
-          else
-            echo "::warning::No GOOGLE_SERVICES_JSON secret: the FCM APK is built but not published"
-          fi
-
-      - name: Test, lint, and build the APKs
+      - name: Test, lint, and build the APK
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           major=${VERSION%%.*}
           minor=${VERSION#*.}
-          gradle -p android \
-            testStandardDebugUnitTest testFcmDebugUnitTest \
-            lintStandardDebug lintFcmDebug \
-            assembleStandardDebug assembleFcmDebug \
+          gradle -p android testDebugUnitTest lintDebug assembleDebug \
             -PappVersionName="$VERSION" \
             -PappVersionCode="$((major * 1000 + minor))"
-          apks=android/app/build/outputs/apk
-          cp "$apks/standard/debug/app-standard-debug.apk" "phonesync-android-v$VERSION.apk"
-          if [ -f android/app/src/fcm/google-services.json ]; then
-            cp "$apks/fcm/debug/app-fcm-debug.apk" "phonesync-fcm-android-v$VERSION.apk"
-          fi
+          cp android/app/build/outputs/apk/debug/app-debug.apk "phonesync-android-v$VERSION.apk"
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          for apk in phonesync-*.apk; do
-            "$apksigner" verify --print-certs "$apk" | grep "SHA-256"
-          done
+          "$apksigner" verify --print-certs "phonesync-android-v$VERSION.apk" | grep "SHA-256"
 
       - uses: actions/upload-artifact@v7
         with:
           name: android
-          path: phonesync-*.apk
+          path: phonesync-android-v*.apk
 
   release:
     needs: build
