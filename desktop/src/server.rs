@@ -1,4 +1,4 @@
-use crate::seal;
+use crate::{base64, seal};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -12,14 +12,24 @@ const MAX_AGE_MS: u64 = 5 * 60 * 1000;
 
 type Seen = Mutex<HashMap<[u8; seal::NONCE_BYTES], u64>>;
 
-pub type Handler = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+pub type Handler = Arc<dyn Fn(&str, u64) -> Result<(), String> + Send + Sync>;
+
+pub type RelaySource = Arc<dyn Fn() -> String + Send + Sync>;
+
+#[derive(Clone)]
+pub struct Sources {
+    pub handler: Handler,
+    pub clipboard: ClipboardSource,
+    pub commands: CommandSource,
+    pub relay: RelaySource,
+}
 
 pub type ClipboardSource = Arc<dyn Fn(Option<i64>) -> (i64, Option<String>) + Send + Sync>;
 
 pub type CommandSource = Arc<dyn Fn(i64) -> String + Send + Sync>;
 
 enum Request {
-    Events(String),
+    Events(String, u64, String, Vec<u8>),
     Commands(i64, String, Vec<u8>),
     Clipboard(Option<i64>, String, Vec<u8>),
 }
@@ -31,33 +41,36 @@ fn run_id() -> u128 {
     *RUN.get_or_init(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()))
 }
 
-pub fn serve(listener: TcpListener, key: Key, handler: Handler, clipboard: ClipboardSource, commands: CommandSource) {
+pub fn serve(listener: TcpListener, key: Key, sources: Sources) {
     let seen = Arc::new(Seen::default());
     for stream in listener.incoming().flatten() {
-        let (key, handler, clipboard, commands, seen) = (key.clone(), handler.clone(), clipboard.clone(), commands.clone(), seen.clone());
+        let (key, sources, seen) = (key.clone(), sources.clone(), seen.clone());
         std::thread::spawn(move || {
-            let _ = handle(stream, &key, &seen, &handler, &clipboard, &commands);
+            let _ = handle(stream, &key, &seen, &sources);
         });
     }
 }
 
-fn handle(mut stream: TcpStream, key: &Key, seen: &Seen, handler: &Handler, clipboard: &ClipboardSource, commands: &CommandSource) -> std::io::Result<()> {
+fn handle(mut stream: TcpStream, key: &Key, seen: &Seen, sources: &Sources) -> std::io::Result<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     match read_request(&mut stream, key, seen) {
-        Ok(Request::Events(body)) => {
-            let status = if handler(&body).is_ok() { "204 No Content" } else { "400 Bad Request" };
-            write!(stream, "HTTP/1.1 {status}\r\nX-PC-Run: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", run_id())
+        Ok(Request::Events(body, time, key, nonce)) => {
+            let status = if (sources.handler)(&body, time).is_ok() { "204 No Content" } else { "400 Bad Request" };
+            let relay = seal::seal(&key, &reply_context(&nonce), (sources.relay)().as_bytes())
+                .map(|sealed| format!("X-Relay: {}\r\n", base64::encode(&sealed)))
+                .unwrap_or_default();
+            write!(stream, "HTTP/1.1 {status}\r\nX-PC-Run: {}\r\n{relay}Content-Length: 0\r\nConnection: close\r\n\r\n", run_id())
         }
         Ok(Request::Clipboard(after, key, nonce)) => {
-            let (id, text) = clipboard(after);
+            let (id, text) = (sources.clipboard)(after);
             let plain = match text {
                 Some(text) => format!("{id}\n{text}"),
                 None => id.to_string(),
             };
             write_sealed(&mut stream, &key, &nonce, &plain)
         }
-        Ok(Request::Commands(ack, key, nonce)) => write_sealed(&mut stream, &key, &nonce, &commands(ack)),
+        Ok(Request::Commands(ack, key, nonce)) => write_sealed(&mut stream, &key, &nonce, &(sources.commands)(ack)),
         Err(status) => write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
     }
 }
@@ -149,7 +162,7 @@ fn read_request(stream: &mut TcpStream, key: &Key, seen: &Seen) -> Result<Reques
     }
     let plain = String::from_utf8(plain).map_err(|_| "400 Bad Request")?;
     if path == "/events" {
-        return Ok(Request::Events(plain));
+        return Ok(Request::Events(plain, time, key, nonce.to_vec()));
     }
     if path == "/commands" {
         let ack = plain.parse().map_err(|_| "400 Bad Request")?;
@@ -175,7 +188,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
-        let handler: Handler = Arc::new(move |body| {
+        let handler: Handler = Arc::new(move |body, _| {
             if body.contains("bad") {
                 return Err("bad".into());
             }
@@ -185,7 +198,8 @@ mod tests {
         let key: Key = Arc::new(Mutex::new(KEY.to_string()));
         let clipboard: ClipboardSource = Arc::new(|after| (7, after.filter(|&id| id < 7).map(|_| "from the pc".to_string())));
         let commands: CommandSource = Arc::new(|ack| format!("after {ack}"));
-        std::thread::spawn(move || serve(listener, key, handler, clipboard, commands));
+        let relay: RelaySource = Arc::new(|| "{}".to_string());
+        std::thread::spawn(move || serve(listener, key, Sources { handler, clipboard, commands, relay }));
         (port, seen)
     }
 
@@ -278,6 +292,20 @@ mod tests {
         assert_eq!(plain, b"after 41");
         let wrong = sealed("ffffffffffffffffffffffffffffffff", "/commands", now_ms(), "41");
         assert_eq!(send(port, &wrong), "HTTP/1.1 401 Unauthorized");
+    }
+
+    #[test]
+    fn hands_the_relay_settings_to_the_phone_encrypted() {
+        let (port, _) = start();
+        let request = post("hello");
+        let head = find(&request, b"\r\n\r\n").unwrap() + 4;
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(&request).unwrap();
+        let mut reply = String::new();
+        s.read_to_string(&mut reply).unwrap();
+        let sealed = reply.lines().find_map(|l| l.strip_prefix("X-Relay: ")).unwrap();
+        let context = reply_context(&request[head..head + seal::NONCE_BYTES]);
+        assert_eq!(seal::open(KEY, &context, &base64::decode(sealed).unwrap()).unwrap(), b"{}");
     }
 
     #[test]

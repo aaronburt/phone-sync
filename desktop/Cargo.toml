@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
+native-tls = "0.2"
 
 [build-dependencies]
 slint-build = "1"

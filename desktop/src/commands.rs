@@ -81,7 +81,7 @@ impl Pending {
     }
 }
 
-fn quote(text: &str) -> String {
+pub fn quote(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -113,7 +113,7 @@ impl Queue {
         inner
     }
 
-    pub fn push(&self, action: Action) {
+    pub fn push(&self, action: Action) -> (String, Duration) {
         let mut inner = self.lock();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
         inner.last_id = now.max(inner.last_id + 1);
@@ -135,8 +135,11 @@ impl Queue {
             }
         };
         let id = inner.last_id;
-        inner.pending.push(Pending { id, action, expires: Instant::now() + life });
+        let pending = Pending { id, action, expires: Instant::now() + life };
+        let json = format!(r#"{{"commands":[{}]}}"#, pending.json());
+        inner.pending.push(pending);
         self.wake.notify_all();
+        (json, life)
     }
 
     pub fn wait(&self, ack: i64) -> String {

@@ -15,6 +15,7 @@ object Commands {
     private const val AWAKE_MS = 15_000L
 
     private const val RETRY_MS = 60_000L
+    private val RETRY = Any()
 
     private val handler = Handler(Looper.getMainLooper())
     private var listener: Thread? = null
@@ -22,6 +23,8 @@ object Commands {
     private var listeningTo: Pc? = null
     private var askedAt = 0L
     private var ack = 0L
+    private val done = LinkedHashSet<Long>()
+    private const val REMEMBERED = 200
 
     @Synchronized
     fun ensure(context: Context) {
@@ -38,7 +41,7 @@ object Commands {
 
     @Synchronized
     fun stop() {
-        handler.removeCallbacksAndMessages(null)
+        handler.removeCallbacksAndMessages(RETRY)
         listener = null
         connection?.disconnect()
         connection = null
@@ -64,7 +67,7 @@ object Commands {
                 }
                 for (command in commands) {
                     ack = maxOf(ack, command.getLong("id"))
-                    Handler(Looper.getMainLooper()).post { carryOut(context, command) }
+                    deliver(context, command)
                 }
             }
         } catch (e: Exception) {
@@ -76,8 +79,8 @@ object Commands {
     private fun retryLater(context: Context, cause: Exception) {
         if (listener != Thread.currentThread()) return
         SyncLog.add("stopped waiting for the PC: ${cause.message}")
-        handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ ensure(context) }, RETRY_MS)
+        handler.removeCallbacksAndMessages(RETRY)
+        handler.postAtTime({ ensure(context) }, RETRY, SystemClock.uptimeMillis() + RETRY_MS)
     }
 
     private fun fetch(connection: HttpURLConnection, pc: Pc): List<JSONObject>? {
@@ -95,6 +98,15 @@ object Commands {
         }
     }
 
+    fun deliver(context: Context, command: JSONObject) {
+        val id = command.getLong("id")
+        synchronized(done) {
+            if (!done.add(id)) return
+            if (done.size > REMEMBERED) done.remove(done.first())
+        }
+        handler.post { carryOut(context, command) }
+    }
+
     private fun carryOut(context: Context, command: JSONObject) {
         val type = command.getString("type")
         val error = if (Share.paused(context)) {
@@ -105,6 +117,7 @@ object Commands {
                 "reply" -> reply(context, command.getString("key"), command.getString("text"))
                 "ring" -> Ringer.start(context)
                 "stop_ring" -> null.also { Ringer.stop(context) }
+                "resync" -> null.also { Sender.resendEverything(context) }
                 else -> "this phone app is too old for that"
             }
         }

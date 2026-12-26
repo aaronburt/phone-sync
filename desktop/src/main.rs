@@ -7,6 +7,7 @@ mod config;
 mod json;
 mod pairing;
 mod qr;
+mod relay;
 mod seal;
 mod server;
 mod shot;
@@ -20,7 +21,7 @@ use commands::Action;
 use slint::{Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use state::State;
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,9 +29,12 @@ slint::include_modules!();
 
 const HTTP_PORT: u16 = 47821;
 const MAX_REPLY_CHARS: usize = 2000;
+const STALE_MS: u64 = 5 * 60 * 1000;
+const CLIPBOARD_LIFE: Duration = Duration::from_secs(10 * 60);
 
 type Shared = Arc<Mutex<State>>;
 type UpdateFound = (String, Option<String>);
+type Apply = Arc<dyn Fn(&str, bool) -> Result<(), String> + Send + Sync>;
 
 fn main() {
     if std::env::var_os("PHONESYNC_SHOTS").is_none() && sys::wake_running_copy() {
@@ -52,6 +56,9 @@ fn main() {
     let echo = Arc::new(Mutex::new(String::new()));
 
     let queue = Arc::new(commands::Queue::new(commands::HOLD));
+
+    let relay = Arc::new(relay::Relay::new(relay::Settings::load()));
+    let last_direct = Arc::new(AtomicU64::new(0));
 
     let paired_path = config::file("paired");
     state.lock().unwrap().paired = paired_path.exists();
@@ -79,11 +86,15 @@ fn main() {
                     }
                 })
             };
-            let handler: server::Handler = Arc::new(move |body| {
+            let apply: Apply = Arc::new(move |body, fresh| {
                 let (first_hello, toasts, from_phone) = {
                     let mut s = state.lock().unwrap();
                     let was_paired = s.paired;
+                    let seen = s.last_seen;
                     s.apply(body)?;
+                    if !fresh {
+                        s.last_seen = seen.or(s.last_seen);
+                    }
                     s.paired = s.paired || s.last_seen.is_some();
                     for result in s.take_results() {
                         queue.finish(result.id, result.ok, &result.error);
@@ -92,7 +103,8 @@ fn main() {
                         queue.ring_stopped();
                     }
                     s.notifications.retain(|n| !queue.dismissing(&n.key, n.time_ms));
-                    (s.paired && !was_paired, s.take_toasts(), s.take_phone_clipboard())
+                    let (toasts, from_phone) = (s.take_toasts(), s.take_phone_clipboard());
+                    (s.paired && !was_paired, toasts.into_iter().filter(|_| fresh).collect::<Vec<_>>(), from_phone.filter(|_| fresh))
                 };
                 if let Some(text) = from_phone.filter(|_| clipboard_on.load(Ordering::SeqCst)) {
                     *echo.lock().unwrap() = text.clone();
@@ -130,21 +142,50 @@ fn main() {
                 let _ = weak.upgrade_in_event_loop(move |ui| refresh(&ui, &state, &queue));
                 Ok(())
             });
-            std::thread::spawn(move || server::serve(listener, key, handler, source, command_source));
+            let handler: server::Handler = {
+                let (apply, last_direct) = (apply.clone(), last_direct.clone());
+                Arc::new(move |body, time| {
+                    last_direct.fetch_max(time, Ordering::SeqCst);
+                    apply(body, true)
+                })
+            };
+            let relayed: relay::Receiver = {
+                let last_direct = last_direct.clone();
+                Arc::new(move |body, sent| {
+                    if sent > last_direct.load(Ordering::SeqCst) {
+                        let _ = apply(body, (now_ms() as u64).saturating_sub(sent) < STALE_MS);
+                    }
+                })
+            };
+            relay::start(relay.clone(), key.clone(), relayed);
+            let relay_source: server::RelaySource = {
+                let relay = relay.clone();
+                Arc::new(move || relay.settings().for_phone())
+            };
+            let sources = server::Sources { handler, clipboard: source, commands: command_source, relay: relay_source };
+            std::thread::spawn(move || server::serve(listener, key, sources));
         }
         Err(e) => error = format!("Can't listen on port {HTTP_PORT}: {e}"),
     }
 
+    let send: Arc<dyn Fn(Action)> = {
+        let (queue, relay, key) = (queue.clone(), relay.clone(), key.clone());
+        Arc::new(move |action| {
+            let (json, life) = queue.push(action);
+            relay.publish(&key.lock().unwrap(), "commands", &json, life);
+        })
+    };
+
     ui.set_error_text(error.into());
     ui.on_clear_notifications({
-        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
+        let (state, weak, queue, send) = (state.clone(), ui.as_weak(), queue.clone(), send.clone());
         move || {
             {
                 let mut s = state.lock().unwrap();
                 let cleared = std::mem::take(&mut s.notifications);
                 if s.can_control {
                     for n in cleared {
-                        queue.push(Action::Dismiss { key: n.key, time_ms: n.time_ms });
+                        send(Action::Dismiss { key: n.key, time_ms: n.time_ms });
                     }
                 }
             }
@@ -154,14 +195,14 @@ fn main() {
         }
     });
     ui.on_dismiss({
-        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
+        let (state, weak, queue, send) = (state.clone(), ui.as_weak(), queue.clone(), send.clone());
         move |key| {
             {
                 let mut s = state.lock().unwrap();
                 if let Some(at) = s.notifications.iter().position(|n| n.key == key.as_str()) {
                     let n = s.notifications.remove(at);
                     if s.can_control {
-                        queue.push(Action::Dismiss { key: n.key, time_ms: n.time_ms });
+                        send(Action::Dismiss { key: n.key, time_ms: n.time_ms });
                     }
                 }
             }
@@ -171,14 +212,14 @@ fn main() {
         }
     });
     ui.on_send_reply({
-        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
+        let (state, weak, queue, send) = (state.clone(), ui.as_weak(), queue.clone(), send.clone());
         move |key, text| {
             let text: String = text.trim().chars().take(MAX_REPLY_CHARS).collect();
             if text.is_empty() {
                 return;
             }
             state.lock().unwrap().replied(&key, &text);
-            queue.push(Action::Reply { key: key.into(), text });
+            send(Action::Reply { key: key.into(), text });
             if let Some(ui) = weak.upgrade() {
                 ui.set_reply_key("".into());
                 ui.set_reply_text("".into());
@@ -187,9 +228,9 @@ fn main() {
         }
     });
     ui.on_ring_clicked({
-        let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
+        let (state, weak, queue, send) = (state.clone(), ui.as_weak(), queue.clone(), send.clone());
         move || {
-            queue.push(if queue.ringing() { Action::StopRing } else { Action::Ring });
+            send(if queue.ringing() { Action::StopRing } else { Action::Ring });
             if let Some(ui) = weak.upgrade() {
                 refresh(&ui, &state, &queue);
             }
@@ -282,6 +323,7 @@ fn main() {
     let clipboard_timer = slint::Timer::default();
     clipboard_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), {
         let (state, clipboard_on, echo) = (state.clone(), clipboard_on.clone(), echo.clone());
+        let (relay, key) = (relay.clone(), key.clone());
         move || {
             let sequence = sys::clipboard_sequence();
             if sequence == last_sequence.get() {
@@ -290,7 +332,7 @@ fn main() {
             last_sequence.set(sequence);
             let wanted = clipboard_on.load(Ordering::SeqCst) && {
                 let s = state.lock().unwrap();
-                s.reachable() && s.phone_shares_clipboard
+                (s.reachable() || relay.enabled()) && s.phone_shares_clipboard
             };
             let Some(text) = sys::clipboard_text().filter(|_| wanted) else { return };
             if text.is_empty() || text.len() > state::MAX_CLIPBOARD_BYTES || text == *echo.lock().unwrap() {
@@ -298,7 +340,26 @@ fn main() {
             }
             let mut s = state.lock().unwrap();
             let id = now_ms().max(s.pc_clipboard.as_ref().map_or(0, |(id, _)| id + 1));
+            relay.publish(&key.lock().unwrap(), "clipboard", &format!("{id}\n{text}"), CLIPBOARD_LIFE);
             s.pc_clipboard = Some((id, text));
+        }
+    });
+    let saved = relay.settings();
+    ui.set_relay_address(saved.address.into());
+    ui.set_relay_user(saved.user.into());
+    ui.set_relay_password(saved.password.into());
+    ui.set_relay_prefix(saved.prefix.into());
+    ui.on_save_relay({
+        let (relay, weak) = (relay.clone(), ui.as_weak());
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let settings = relay::Settings::new(&ui.get_relay_address(), &ui.get_relay_user(), &ui.get_relay_password(), &ui.get_relay_prefix());
+            if let Err(e) = settings.check().and_then(|()| settings.save().map_err(|e| format!("Can't save the relay settings: {e}"))) {
+                ui.set_relay_status(e.into());
+                return;
+            }
+            ui.set_relay_status(if settings.enabled() { "Connecting..." } else { "Off" }.into());
+            relay.configure(settings);
         }
     });
     ui.set_port_text(HTTP_PORT.to_string().into());
@@ -387,9 +448,16 @@ fn main() {
         let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
         let ticks = std::cell::Cell::new(0u32);
         let shown = std::cell::RefCell::new((String::new(), String::new(), false));
+        let relay = relay.clone();
+        let relay_shown = std::cell::RefCell::new(String::new());
         move || {
             if let Some(ui) = weak.upgrade() {
                 ticks.set(ticks.get().wrapping_add(1));
+                let status = relay.status();
+                if *relay_shown.borrow() != status {
+                    ui.set_relay_status(status.as_str().into());
+                    *relay_shown.borrow_mut() = status;
+                }
                 let now = (queue.ring_status(), queue.reply_status(), queue.ringing());
                 let changed = *shown.borrow() != now;
                 *shown.borrow_mut() = now;

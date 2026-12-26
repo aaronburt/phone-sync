@@ -234,6 +234,7 @@ class MainActivity : Activity() {
             .setMessage(getString(R.string.pair_dialog_message, pc.host))
             .setPositiveButton(R.string.pair_action) { _, _ ->
                 PcStore.set(this, pc)
+                Relay.stop()
                 SyncLog.add("paired with ${pc.host}:${pc.port}")
                 KeepAlive.start(this)
                 refresh()

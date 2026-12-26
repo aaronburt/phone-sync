@@ -211,6 +211,12 @@ export component MainWindow inherits Window {
     in property <bool> paired;
     in-out property <bool> show-code;
     in property <string> port-text;
+    in-out property <string> relay-address;
+    in-out property <string> relay-user;
+    in-out property <string> relay-password;
+    in-out property <string> relay-prefix;
+    in property <string> relay-status: "Off";
+    callback save-relay();
     in-out property <int> tab: 0;
     in property <string> update-status;
     in property <string> update-button: "Check for updates";
@@ -666,7 +672,46 @@ export component MainWindow inherits Window {
                         Rectangle { height: 1px; background: Theme.divider; }
                         HorizontalLayout {
                             Text { text: "Reachable from"; font-size: 14px; color: Theme.text; horizontal-stretch: 1; }
-                            Text { text: "Local network only"; font-size: 14px; color: Theme.text-2; }
+                            Text { text: root.relay-status == "Connected" ? "Local network and relay" : "Local network only"; font-size: 14px; color: Theme.text-2; }
+                        }
+                    }
+                }
+                Card {
+                    max-width: 520px;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        Text { text: "Relay (optional)"; font-size: 14px; font-weight: 600; color: Theme.text; }
+                        Text {
+                            text: "Your own MQTT broker, used when the phone can't reach this PC directly. The phone gets these settings the next time it is on the same network.";
+                            font-size: 13px;
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                        LineEdit { placeholder-text: "Address, such as mqtts://broker.example.com:8883"; text <=> root.relay-address; }
+                        LineEdit { placeholder-text: "Username"; text <=> root.relay-user; }
+                        LineEdit { placeholder-text: "Password"; input-type: password; text <=> root.relay-password; }
+                        LineEdit { placeholder-text: "Topic prefix (phonesync)"; text <=> root.relay-prefix; }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            Text {
+                                text: root.relay-status;
+                                font-size: 13px;
+                                color: Theme.text-2;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                            Rectangle {
+                                width: 150px;
+                                height: 34px;
+                                border-width: 1px;
+                                border-color: Theme.border-strong;
+                                border-radius: 6px;
+                                background: save.has-hover ? Theme.hover : Theme.bg;
+                                Text { text: "Save"; font-size: 13px; color: Theme.text; }
+                                save := TouchArea { clicked => { root.save-relay(); } }
+                            }
                         }
                     }
                 }

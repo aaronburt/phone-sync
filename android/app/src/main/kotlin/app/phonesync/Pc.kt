@@ -15,7 +15,7 @@ object PcStore {
     }
 
     fun set(context: Context, pc: Pc) {
-        prefs(context).edit().putString("host", pc.host).putInt("port", pc.port).putString("key", pc.key).apply()
+        prefs(context).edit().remove("relay").putString("host", pc.host).putInt("port", pc.port).putString("key", pc.key).apply()
     }
 }
 

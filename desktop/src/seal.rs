@@ -24,6 +24,11 @@ pub fn open(key: &str, aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
     backend::gcm(false, &key_bytes(key)?, nonce.try_into().ok()?, aad, &mut data, &mut tag).then_some(data)
 }
 
+pub fn topic_id(key: &str) -> Option<String> {
+    let digest = backend::sha256(format!("phonesync relay topic {key}").as_bytes())?;
+    Some(digest[..16].iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn key_bytes(key: &str) -> Option<[u8; 16]> {
     if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -55,6 +60,18 @@ mod backend {
         aad_total: u32,
         data_total: u64,
         flags: u32,
+    }
+
+    const SHA256_ALGORITHM: usize = 0x41;
+
+    pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptHash(algorithm: usize, secret: *const u8, secret_len: u32, input: *const u8, input_len: u32, output: *mut u8, output_len: u32) -> i32;
+        }
+        let mut out = [0u8; 32];
+        let status = unsafe { BCryptHash(SHA256_ALGORITHM, null(), 0, data.as_ptr(), data.len() as u32, out.as_mut_ptr(), out.len() as u32) };
+        (status == 0).then_some(out)
     }
 
     type Operation = unsafe extern "system" fn(*mut c_void, *const u8, u32, *const AuthInfo, *mut u8, u32, *mut u8, u32, *mut u32, u32) -> i32;
@@ -131,6 +148,13 @@ mod backend {
         fn EVP_CipherUpdate(context: *mut c_void, output: *mut u8, written: *mut c_int, input: *const u8, length: c_int) -> c_int;
         fn EVP_CipherFinal_ex(context: *mut c_void, output: *mut u8, written: *mut c_int) -> c_int;
         fn EVP_CIPHER_CTX_ctrl(context: *mut c_void, command: c_int, argument: c_int, data: *mut c_void) -> c_int;
+        fn SHA256(data: *const u8, length: usize, output: *mut u8) -> *mut u8;
+    }
+
+    pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
+        let mut out = [0u8; 32];
+        let done = unsafe { !SHA256(data.as_ptr(), data.len(), out.as_mut_ptr()).is_null() };
+        done.then_some(out)
     }
 
     pub fn gcm(encrypt: bool, key: &[u8; 16], nonce: &[u8; 12], aad: &[u8], data: &mut [u8], tag: &mut [u8; 16]) -> bool {
@@ -185,6 +209,11 @@ mod tests {
         assert!(open("ffffffffffffffffffffffffffffffff", AAD, &sealed).is_none());
         assert!(open(KEY, AAD, &sealed[..20]).is_none());
         assert!(open("", AAD, &sealed).is_none());
+    }
+
+    #[test]
+    fn the_relay_topic_matches_the_phone_and_hides_the_key() {
+        assert_eq!(topic_id(KEY).unwrap(), "1b236430f42d0200882a4c74f48c248d");
     }
 
     #[test]

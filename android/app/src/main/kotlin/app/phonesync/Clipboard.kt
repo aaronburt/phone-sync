@@ -18,11 +18,28 @@ object Clipboard {
     }
 
     fun poll(context: Context) {
+        if (Sender.awayFromPc(context)) return
         val pc = PcStore.get(context) ?: return
         Sender.background(context) { fetch(context, pc) }
     }
 
     fun reset(context: Context) = Sender.background(context) { seen = null }
+
+    fun receive(context: Context, reply: String) {
+        if (!Share.get(context, Share.CLIPBOARD) || Share.paused(context) || '\n' !in reply) return
+        val id = reply.substringBefore('\n').toLongOrNull() ?: return
+        Sender.background(context) {
+            if (id > (seen ?: 0)) apply(context, id, reply.substringAfter('\n'))
+        }
+    }
+
+    private fun apply(context: Context, id: Long, text: String) {
+        seen = id
+        Handler(Looper.getMainLooper()).post {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("PhoneSync", text))
+        }
+        SyncLog.add("clipboard from the PC, ${text.length} characters")
+    }
 
     private fun fetch(context: Context, pc: Pc) {
         var connection: HttpURLConnection? = null
@@ -34,12 +51,7 @@ object Clipboard {
             val reply = Seal.open(pc.key, Seal.replyContext(request), sealed).toString(Charsets.UTF_8)
             val id = reply.substringBefore('\n').toLongOrNull() ?: return
             if ('\n' in reply) {
-                val text = reply.substringAfter('\n')
-                seen = id
-                Handler(Looper.getMainLooper()).post {
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("PhoneSync", text))
-                }
-                SyncLog.add("clipboard from the PC, ${text.length} characters")
+                apply(context, id, reply.substringAfter('\n'))
             } else if (seen == null) {
                 seen = id
             }
