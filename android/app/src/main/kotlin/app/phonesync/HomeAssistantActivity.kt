@@ -23,6 +23,7 @@ class HomeAssistantActivity : Activity() {
     private lateinit var use: Switch
     private lateinit var status: TextView
     private lateinit var appsSummary: TextView
+    private lateinit var controlSwitches: Map<Control, Switch>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,6 +89,22 @@ class HomeAssistantActivity : Activity() {
             appsRow,
         ))
 
+        column.addView(ui.label(getString(R.string.ha_controls)))
+        controlSwitches = Control.entries.associateWith { control ->
+            Switch(this).apply {
+                isChecked = HomeAssistant.allows(context, control)
+                setOnCheckedChangeListener { _, on ->
+                    if (on != HomeAssistant.allows(context, control)) HomeAssistant.setAllows(context, control, on)
+                }
+            }
+        }
+        column.addView(ui.card(*controlSwitches.map { (control, toggle) ->
+            ui.row(null, getString(control.title), null, toggle) { toggle.toggle() }
+        }.toTypedArray()))
+        column.addView(ui.text(getString(R.string.ha_controls_help), 12f, muted = true).apply {
+            setPadding(ui.dp(4), ui.dp(12), ui.dp(4), 0)
+        })
+
         column.addView(ui.label(getString(R.string.ha_satellite)))
         column.addView(ui.card(
             ui.row(null, getString(R.string.ha_take_over), getString(R.string.ha_take_over_help), titleColor = ui.c.accent) { findSatellite() },
@@ -139,6 +156,7 @@ class HomeAssistantActivity : Activity() {
             .setItems(devices.map { getString(R.string.ha_device_label, it.name, it.id) }.toTypedArray()) { _, at ->
                 HomeAssistant.takeOver(this, devices[at])
                 deviceName.setText(devices[at].name)
+                devices[at].controls.forEach { controlSwitches.getValue(it).isChecked = true }
             }
             .setNegativeButton(R.string.cancel_action, null)
             .show()

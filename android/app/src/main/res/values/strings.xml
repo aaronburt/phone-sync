@@ -148,4 +148,10 @@
         <item quantity="one">%d app picked</item>
         <item quantity="other">%d apps picked</item>
     </plurals>
+    <string name="ha_controls">Controls</string>
+    <string name="ha_find_phone">Find my phone</string>
+    <string name="ha_volume">Media volume</string>
+    <string name="ha_mic">Microphone mute</string>
+    <string name="ha_refresh">Refresh button</string>
+    <string name="ha_controls_help">Lets Home Assistant act on this phone. While any control is on, the phone keeps a connection open to the server</string>
 </resources>

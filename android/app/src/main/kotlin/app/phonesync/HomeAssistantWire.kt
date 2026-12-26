@@ -39,19 +39,73 @@ enum class Sensor(
     ),
 }
 
+enum class Control(
+    val key: String,
+    val title: Int,
+    val english: String,
+    val icon: String,
+    val platform: String,
+    val action: String,
+) {
+    FIND_PHONE("find_phone", R.string.ha_find_phone, "Find my phone", "mdi:phone-ring", "switch", "ring"),
+    VOLUME("volume_media", R.string.ha_volume, "Media volume", "mdi:volume-high", "number", "volume"),
+    MIC_MUTE("mic_muted", R.string.ha_mic, "Microphone muted", "mdi:microphone-off", "switch", "mute"),
+    REFRESH("refresh_discovery", R.string.ha_refresh, "Refresh discovery", "mdi:refresh", "button", "refresh"),
+}
+
+const val REFRESH_RESULT = "refresh_result"
+
+sealed class HaCommand(val control: Control) {
+    class Ring(val on: Boolean) : HaCommand(Control.FIND_PHONE)
+
+    class Volume(val percent: Int) : HaCommand(Control.VOLUME)
+
+    class Mute(val on: Boolean) : HaCommand(Control.MIC_MUTE)
+
+    object Refresh : HaCommand(Control.REFRESH)
+}
+
+fun parseCommand(action: String, payload: String): HaCommand? {
+    val value = payload.trim()
+    val on = when (value.uppercase()) {
+        "ON" -> true
+        "OFF" -> false
+        else -> null
+    }
+    return when (action) {
+        "ring" -> on?.let { HaCommand.Ring(it) }
+        "mute" -> on?.let { HaCommand.Mute(it) }
+        "volume" -> value.toIntOrNull()?.takeIf { it in 0..100 }?.let { HaCommand.Volume(it) }
+        "refresh" -> HaCommand.Refresh.takeIf { value.uppercase() == "PRESS" }
+        else -> null
+    }
+}
+
 class HaTopics(private val id: String) {
     val config = "homeassistant/device/satellite_$id/config"
     val availability = "satellite/$id/availability"
     val notifications = "satellite/$id/event/notification"
 
-    fun state(sensor: Sensor) = "satellite/$id/state/${sensor.key}"
+    val commands = "satellite/$id/cmd/"
+
+    fun state(sensor: Sensor) = state(sensor.key)
+
+    fun state(key: String) = "satellite/$id/state/$key"
+
+    fun command(control: Control) = commands + control.action
 }
 
 class HaPhone(val name: String, val manufacturer: String, val model: String, val version: String, val android: String)
 
-class HaDevice(val id: String, val name: String)
+class HaDevice(val id: String, val name: String, val controls: Set<Control> = emptySet())
 
-fun discovery(id: String, phone: HaPhone, sensors: Set<Sensor>): JSONObject {
+fun discovery(
+    id: String,
+    phone: HaPhone,
+    sensors: Set<Sensor>,
+    controls: Set<Control> = emptySet(),
+    removed: Set<Control> = emptySet(),
+): JSONObject {
     val topics = HaTopics(id)
     val components = JSONObject()
     for (sensor in Sensor.entries) {
@@ -74,6 +128,24 @@ fun discovery(id: String, phone: HaPhone, sensors: Set<Sensor>): JSONObject {
         sensor.options?.let { component.put("options", JSONArray(it)) }
         components.put(sensor.key, component)
     }
+    for (control in Control.entries) {
+        if (control in controls) {
+            components.put(control.key, component(id, topics, control))
+        } else if (control in removed) {
+            components.put(control.key, JSONObject().put("platform", control.platform))
+            if (control == Control.REFRESH) components.put(REFRESH_RESULT, JSONObject().put("platform", "sensor"))
+        }
+    }
+    if (Control.REFRESH in controls) {
+        components.put(
+            REFRESH_RESULT,
+            JSONObject()
+                .put("platform", "sensor").put("unique_id", "${id}_$REFRESH_RESULT").put("name", "Refresh result")
+                .put("state_topic", topics.state(REFRESH_RESULT)).put("entity_category", "diagnostic")
+                .put("device_class", "enum").put("icon", "mdi:refresh-circle")
+                .put("options", JSONArray(listOf("ok", "partial", "failed"))),
+        )
+    }
     return JSONObject()
         .put(
             "device",
@@ -91,11 +163,26 @@ fun discovery(id: String, phone: HaPhone, sensors: Set<Sensor>): JSONObject {
         .put("components", components)
 }
 
+private fun component(id: String, topics: HaTopics, control: Control): JSONObject {
+    val component = JSONObject()
+        .put("platform", control.platform)
+        .put("unique_id", "${id}_${control.key}")
+        .put("name", control.english)
+        .put("command_topic", topics.command(control))
+        .put("icon", control.icon)
+    if (control.platform != "button") component.put("state_topic", topics.state(control.key))
+    if (control == Control.REFRESH) component.put("entity_category", "config")
+    if (control == Control.VOLUME) component.put("unit_of_measurement", "%").put("min", 0).put("max", 100).put("step", 5)
+    return component
+}
+
 fun satelliteDevice(config: String): HaDevice? = runCatching {
     val device = JSONObject(config).getJSONObject("device")
     val identifier = device.getJSONArray("identifiers").getString(0)
     if (!identifier.startsWith("satellite_android_")) return null
-    HaDevice(identifier.removePrefix("satellite_android_"), device.getString("name"))
+    val components = JSONObject(config).optJSONObject("components")
+    val controls = Control.entries.filter { components?.optJSONObject(it.key)?.has("command_topic") == true }
+    HaDevice(identifier.removePrefix("satellite_android_"), device.getString("name"), controls.toSet())
 }.getOrNull()
 
 fun gigabytes(bytes: Long): String =

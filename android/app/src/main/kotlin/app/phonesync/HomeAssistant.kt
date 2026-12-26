@@ -68,6 +68,7 @@ object HomeAssistant {
     fun setEnabled(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("ha_on", on).apply()
         SyncLog.add(if (on) "Home Assistant turned on" else "Home Assistant turned off")
+        HomeAssistantLink.stop()
         if (on) KeepAlive.start(context)
         changed(context)
     }
@@ -86,6 +87,7 @@ object HomeAssistant {
             .putString("ha_user", server.user).putString("ha_password", server.password)
             .putString("ha_name", name.ifBlank { Build.MODEL })
             .apply()
+        HomeAssistantLink.stop()
         changed(context)
     }
 
@@ -132,6 +134,22 @@ object HomeAssistant {
         onStatusChange?.invoke()
     }
 
+    fun allows(context: Context, control: Control): Boolean = prefs(context).getBoolean("ha_control_${control.key}", false)
+
+    fun setAllows(context: Context, control: Control, on: Boolean) {
+        prefs(context).edit().putBoolean("ha_control_${control.key}", on).apply()
+        if (on) KeepAlive.start(context)
+        HomeAssistantLink.stop()
+        changed(context)
+    }
+
+    fun wantsLink(context: Context): Boolean =
+        enabled(context) && !Share.paused(context) && server(context) != null && Control.entries.any { allows(context, it) }
+
+    fun refresh(context: Context) {
+        if (enabled(context)) changed(context)
+    }
+
     fun summary(context: Context): String {
         val failed = error
         val sent = lastSent
@@ -156,6 +174,7 @@ object HomeAssistant {
 
     fun update(context: Context) {
         val app = context.applicationContext
+        HomeAssistantLink.ensure(app)
         if (!enabled(app) && !prefs(app).getBoolean("ha_online", false)) return
         if (Share.paused(app) || !queued.compareAndSet(false, true)) return
         awake(app) {
@@ -183,7 +202,8 @@ object HomeAssistant {
         awake(app) {
             val server = server(app) ?: return@awake
             val topics = HaTopics(id(app))
-            val empty = listOf(topics.config, topics.availability) + Sensor.entries.map { topics.state(it) }
+            val empty = listOf(topics.config, topics.availability, topics.state(REFRESH_RESULT)) +
+                Sensor.entries.map { topics.state(it) } + Control.entries.map { topics.state(it.key) }
             attempt { publish(server, client(app), empty.map { HaMessage(it, "") }) }
             onStatusChange?.invoke()
         }
@@ -202,7 +222,11 @@ object HomeAssistant {
     }
 
     fun takeOver(context: Context, device: HaDevice) {
-        prefs(context).edit().putString("ha_id", device.id).putString("ha_name", device.name).apply()
+        val edit = prefs(context).edit().putString("ha_id", device.id).putString("ha_name", device.name)
+        device.controls.forEach { edit.putBoolean("ha_control_${it.key}", true) }
+        edit.apply()
+        HomeAssistantLink.stop()
+        if (device.controls.isNotEmpty()) KeepAlive.start(context)
         SyncLog.add("Home Assistant: took over ${device.name}")
         changed(context)
     }
@@ -235,7 +259,10 @@ object HomeAssistant {
             return
         }
         val sensors = Sensor.entries.filter { sends(context, it) }.toSet()
-        val values = read(context).filterKeys { it in sensors }
+        val controls = Control.entries.filter { allows(context, it) }.toSet()
+        val published = prefs(context).getStringSet("ha_published", null).orEmpty()
+        val removed = Control.entries.filter { it.key in published && it !in controls }.toSet()
+        val values = read(context).filterKeys { it in sensors }.mapKeys { it.key.key } + states(context, controls)
         val summary = values.toString()
         val now = SystemClock.elapsedRealtime()
         if (!updateDue(summary != sentValues, sentAt?.let { now - it }, triedAt?.let { now - it })) return
@@ -243,13 +270,15 @@ object HomeAssistant {
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
         val phone = HaPhone(name(context), Build.MANUFACTURER, Build.MODEL, version, Build.VERSION.RELEASE)
         val messages = mutableListOf(
-            HaMessage(topics.config, discovery(id(context), phone, sensors).toString(), CONFIG_LIFE_S),
+            HaMessage(topics.config, discovery(id(context), phone, sensors, controls, removed).toString(), CONFIG_LIFE_S),
             HaMessage(topics.availability, "online"),
         )
-        values.forEach { (sensor, value) -> messages.add(HaMessage(topics.state(sensor), value, STATE_LIFE_S)) }
+        values.forEach { (key, value) -> messages.add(HaMessage(topics.state(key), value, STATE_LIFE_S)) }
+        removed.forEach { messages.add(HaMessage(topics.state(it.key), "")) }
         Sensor.entries.filter { it !in sensors }.forEach { messages.add(HaMessage(topics.state(it), "")) }
         if (attempt { publish(server, client(context), messages) }) {
-            prefs(context).edit().putBoolean("ha_online", true).apply()
+            prefs(context).edit().putBoolean("ha_online", true)
+                .putStringSet("ha_published", controls.map { it.key }.toSet()).apply()
             sentValues = summary
             sentAt = now
             lastSent = System.currentTimeMillis()
@@ -257,7 +286,7 @@ object HomeAssistant {
         onStatusChange?.invoke()
     }
 
-    private fun id(context: Context): String {
+    fun id(context: Context): String {
         prefs(context).getString("ha_id", null)?.let { return it }
         val bytes = ByteArray(4).also { SecureRandom().nextBytes(it) }
         val id = bytes.joinToString("") { "%02x".format(Locale.ROOT, it) }
@@ -345,6 +374,28 @@ object HomeAssistant {
         } catch (e: SocketTimeoutException) {
         }
         found
+    }
+
+    private fun states(context: Context, controls: Set<Control>): Map<String, String> {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val values = mutableMapOf<String, String>()
+        if (Control.FIND_PHONE in controls) values[Control.FIND_PHONE.key] = if (Ringer.ringing) "ON" else "OFF"
+        if (Control.MIC_MUTE in controls) values[Control.MIC_MUTE.key] = if (audio.isMicrophoneMute) "ON" else "OFF"
+        if (Control.VOLUME in controls) {
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (max > 0) values[Control.VOLUME.key] = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max).roundToInt().toString()
+        }
+        return values
+    }
+
+    fun refreshed(context: Context) {
+        val app = context.applicationContext
+        refresh(app)
+        awake(app) {
+            val server = server(app) ?: return@awake
+            val result = HaMessage(HaTopics(id(app)).state(REFRESH_RESULT), if (error == null) "ok" else "failed", STATE_LIFE_S)
+            attempt { publish(server, client(app), listOf(result)) }
+        }
     }
 
     private fun read(context: Context): Map<Sensor, String> {

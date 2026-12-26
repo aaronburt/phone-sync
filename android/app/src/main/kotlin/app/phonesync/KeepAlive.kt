@@ -114,6 +114,7 @@ class KeepAlive : Service() {
         follow(restart = true)
         Commands.ensure(this)
         Relay.ensure(this)
+        HomeAssistant.update(this)
         SyncLog.add("running in the background")
         return START_STICKY
     }
@@ -124,6 +125,7 @@ class KeepAlive : Service() {
         instance = null
         Commands.stop()
         Relay.stop()
+        HomeAssistantLink.stop()
         Ringer.stop(this)
         unregisterReceiver(powerChanges)
         handler.removeCallbacksAndMessages(null)

@@ -54,7 +54,10 @@ object Share {
         if (on) {
             Commands.stop()
             Relay.stop()
+            HomeAssistantLink.stop()
+            Ringer.stop(context)
         } else {
+            HomeAssistant.update(context)
             Commands.ensure(context)
             Relay.ensure(context)
         }

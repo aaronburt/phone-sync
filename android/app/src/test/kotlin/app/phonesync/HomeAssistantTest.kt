@@ -3,6 +3,7 @@ package app.phonesync
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,6 +31,22 @@ class HomeAssistantTest {
         assertTrue(repeats.posted("k", "same", 20_000))
         assertTrue(repeats.removed("k"))
         assertFalse(repeats.removed("k"))
+    }
+
+    @Test
+    fun commandsAcceptOnlyTheirOwnPayloads() {
+        assertTrue((parseCommand("ring", "on") as HaCommand.Ring).on)
+        assertEquals(40, (parseCommand("volume", "40") as HaCommand.Volume).percent)
+        assertNull(parseCommand("volume", "101"))
+        assertNull(parseCommand("refresh", "ON"))
+        assertNull(parseCommand("lock", "PRESS"))
+    }
+
+    @Test
+    fun aConnectionCanLeaveAnOfflineNotice() {
+        val wire = Mqtt.connect("c", "", "", 0, "t" to "off")
+        assertEquals(0x2C, wire[9].toInt())
+        assertArrayEquals(byteArrayOf(0, 0, 1, 't'.code.toByte(), 0, 3) + "off".toByteArray(), wire.copyOfRange(wire.size - 9, wire.size))
     }
 
     @Test

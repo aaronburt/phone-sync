@@ -23,15 +23,20 @@ object Mqtt {
 
     val PING = byteArrayOf(0xC0.toByte(), 0)
 
-    fun connect(client: String, user: String, password: String, sessionSeconds: Int): ByteArray = packet(0x10) {
+    fun connect(client: String, user: String, password: String, sessionSeconds: Int, will: Pair<String, String>? = null): ByteArray = packet(0x10) {
         text("MQTT")
         write(5)
-        write((if (user.isEmpty()) 0 else 0x80) or (if (password.isEmpty()) 0 else 0x40))
+        write((if (user.isEmpty()) 0 else 0x80) or (if (password.isEmpty()) 0 else 0x40) or (if (will == null) 0 else 0x2C))
         short(0)
         write(5)
         write(0x11)
         int(sessionSeconds)
         text(client)
+        if (will != null) {
+            write(0)
+            text(will.first)
+            text(will.second)
+        }
         if (user.isNotEmpty()) text(user)
         if (password.isNotEmpty()) text(password)
     }
