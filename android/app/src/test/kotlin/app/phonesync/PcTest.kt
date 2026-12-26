@@ -46,6 +46,20 @@ class PcTest {
     }
 
     @Test
+    fun readsRelaySettingsFromTheLink() {
+        val pc = parsePairingLink("phonesync://pair?h=192.168.1.42:47821&s=$validKey&r=broker.example:443&u=user&p=p%26w%20%3D%2B%25")
+        assertEquals(RelayConfig("broker.example", 443, "user", "p&w =+%", DEFAULT_PREFIX), pc?.relay)
+    }
+
+    @Test
+    fun pairsWithoutARelayWhenItsPartIsAbsentOrDamaged() {
+        val link = "phonesync://pair?h=192.168.1.42:47821&s=$validKey"
+        assertEquals(Pc("192.168.1.42", 47821, validKey), parsePairingLink(link))
+        assertEquals(Pc("192.168.1.42", 47821, validKey), parsePairingLink("$link&r=bad%20host:1"))
+        assertEquals(Pc("192.168.1.42", 47821, validKey), parsePairingLink("$link&r=broker.example:443&p=%zz"))
+    }
+
+    @Test
     fun rejectsMissingAddress() {
         assertNull(parsePairingLink("phonesync://pair?s=$validKey"))
     }

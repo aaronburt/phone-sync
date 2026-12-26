@@ -113,7 +113,9 @@ the PC app starts, asks the phone to send everything again.
 The PC hands the relay settings to the phone in an `X-Relay` header on its reply to `/events`: base64 of
 JSON (`host`, `port`, `user`, `password`, `prefix`, or `{}` when off), sealed like the clipboard reply.
 
-Pairing link in the QR code: `phonesync://pair?h=<IPv4 address>:<port>&s=<32 hex characters>`.
+Pairing link in the QR code: `phonesync://pair?h=<IPv4 address>:<port>&s=<32 hex characters>`. With a relay
+set up it also has `r=<host>:<port>` and, when not empty, `u` (username), `p` (password) and `t` (topic prefix),
+percent-encoded. A link too long for the code (over 520 bytes) leaves the relay out.
 
 ## Releases
 

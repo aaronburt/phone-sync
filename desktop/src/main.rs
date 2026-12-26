@@ -350,7 +350,7 @@ fn main() {
     ui.set_relay_password(saved.password.into());
     ui.set_relay_prefix(saved.prefix.into());
     ui.on_save_relay({
-        let (relay, weak) = (relay.clone(), ui.as_weak());
+        let (relay, key, weak) = (relay.clone(), key.clone(), ui.as_weak());
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let settings = relay::Settings::new(&ui.get_relay_address(), &ui.get_relay_user(), &ui.get_relay_password(), &ui.get_relay_prefix());
@@ -360,28 +360,29 @@ fn main() {
             }
             ui.set_relay_status(if settings.enabled() { "Connecting..." } else { "Off" }.into());
             relay.configure(settings);
+            show_pair(&ui, &key.lock().unwrap(), &relay.settings());
         }
     });
     ui.set_port_text(HTTP_PORT.to_string().into());
     ui.set_pc_address(pairing::lan_address().map(|a| a.to_string()).unwrap_or_default().into());
 
     ui.on_show_pair({
-        let (key, weak) = (key.clone(), ui.as_weak());
+        let (key, relay, weak) = (key.clone(), relay.clone(), ui.as_weak());
         move || {
             if let Some(ui) = weak.upgrade() {
-                show_pair(&ui, &key.lock().unwrap());
+                show_pair(&ui, &key.lock().unwrap(), &relay.settings());
             }
         }
     });
     ui.on_new_key({
-        let (key, state, weak) = (key.clone(), state.clone(), ui.as_weak());
+        let (key, relay, state, weak) = (key.clone(), relay.clone(), state.clone(), ui.as_weak());
         move || {
             if let Some(ui) = weak.upgrade() {
                 match pairing::replace(&key_path) {
                     Ok(new_key) => {
                         let _ = std::fs::remove_file(config::file("paired"));
                         state.lock().unwrap().paired = false;
-                        show_pair(&ui, &new_key);
+                        show_pair(&ui, &new_key, &relay.settings());
                         *key.lock().unwrap() = new_key;
                         ui.set_error_text("".into());
                     }
@@ -392,7 +393,7 @@ fn main() {
     });
     if first_run && !state.lock().unwrap().paired {
         ui.set_tab(2);
-        show_pair(&ui, &key.lock().unwrap());
+        show_pair(&ui, &key.lock().unwrap(), &relay.settings());
     }
 
     ui.set_update_status(format!("Version {}", update::show(update::current())).into());
@@ -494,11 +495,13 @@ fn main() {
     sys::remove_tray();
 }
 
-fn show_pair(ui: &MainWindow, key: &str) {
+fn show_pair(ui: &MainWindow, key: &str, relay: &relay::Settings) {
     match pairing::lan_address() {
         Some(address) => {
             ui.set_pair_address(address.to_string().into());
-            ui.set_qr(qr_image(&pairing::link(address, HTTP_PORT, key)));
+            let link = pairing::link(address, HTTP_PORT, key, relay);
+            let link = if qr::encode(&link).is_some() { link } else { pairing::link(address, HTTP_PORT, key, &relay::Settings::default()) };
+            ui.set_qr(qr_image(&link));
         }
         None => {
             ui.set_pair_address("".into());
@@ -519,11 +522,12 @@ fn qr_image(text: &str) -> Image {
     const SCALE: usize = 8;
     const BORDER: usize = 4;
     let Some(code) = qr::encode(text) else { return Image::default() };
-    let side = (qr::SIZE + 2 * BORDER) * SCALE;
+    let size = code.size();
+    let side = (size + 2 * BORDER) * SCALE;
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(side as u32, side as u32);
     for (i, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
         let (x, y) = (i % side / SCALE, i / side / SCALE);
-        let inside = (BORDER..BORDER + qr::SIZE).contains(&x) && (BORDER..BORDER + qr::SIZE).contains(&y);
+        let inside = (BORDER..BORDER + size).contains(&x) && (BORDER..BORDER + size).contains(&y);
         let shade = if inside && code.dark(x - BORDER, y - BORDER) { 0 } else { 255 };
         *pixel = Rgba8Pixel::new(shade, shade, shade, 255);
     }

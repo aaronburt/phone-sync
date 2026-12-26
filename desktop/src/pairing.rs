@@ -1,3 +1,4 @@
+use crate::relay::Settings;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
@@ -39,8 +40,23 @@ pub fn forget_old_key() {
     }
 }
 
-pub fn link(address: Ipv4Addr, port: u16, key: &str) -> String {
-    format!("phonesync://pair?h={address}:{port}&s={key}")
+pub fn link(address: Ipv4Addr, port: u16, key: &str, relay: &Settings) -> String {
+    let mut link = format!("phonesync://pair?h={address}:{port}&s={key}");
+    if let Some((host, port)) = relay.host_port() {
+        link.push_str(&format!("&r={host}:{port}"));
+        for (name, value) in [("u", &relay.user), ("p", &relay.password), ("t", &relay.prefix)] {
+            if !value.is_empty() {
+                link.push_str(&format!("&{name}={}", escape(value)));
+            }
+        }
+    }
+    link
+}
+
+fn escape(text: &str) -> String {
+    text.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
 }
 
 pub fn lan_address() -> Option<Ipv4Addr> {
@@ -112,7 +128,14 @@ mod tests {
 
     #[test]
     fn the_link_has_the_address_and_key() {
-        let link = link("192.168.1.20".parse().unwrap(), 47821, "k");
+        let link = link("192.168.1.20".parse().unwrap(), 47821, "k", &Settings::default());
         assert_eq!(link, "phonesync://pair?h=192.168.1.20:47821&s=k");
+    }
+
+    #[test]
+    fn the_link_carries_the_relay_settings_when_set() {
+        let relay = Settings::new("mqtts://broker.example:443", "user", "p&w =+%", "");
+        let link = link("192.168.1.20".parse().unwrap(), 47821, "k", &relay);
+        assert_eq!(link, "phonesync://pair?h=192.168.1.20:47821&s=k&r=broker.example:443&u=user&p=p%26w%20%3D%2B%25");
     }
 }
