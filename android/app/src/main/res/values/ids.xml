@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="connection_host" type="id" />
+    <item name="connection_port" type="id" />
+    <item name="connection_relay_address" type="id" />
+    <item name="connection_relay_user" type="id" />
+    <item name="connection_relay_password" type="id" />
+    <item name="connection_relay_prefix" type="id" />
+</resources>

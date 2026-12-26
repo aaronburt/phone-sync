@@ -74,4 +74,28 @@
     <string name="ring_channel">Ring my phone</string>
     <string name="ring_title">Your PC is ringing this phone</string>
     <string name="ring_stop">Stop</string>
+    <string name="connection_title">Connection settings</string>
+    <string name="connection_help">Home network and away from home</string>
+    <string name="connection_local">Local network</string>
+    <string name="connection_host">PC address</string>
+    <string name="connection_port">Port</string>
+    <string name="connection_local_help">Where the PC is on your home network. Scanning its QR code sets this again</string>
+    <string name="connection_relay">Away from home</string>
+    <string name="connection_relay_address">Relay address</string>
+    <string name="connection_relay_address_hint">mqtts://host:port</string>
+    <string name="connection_relay_url" translatable="false">mqtts://%1$s:%2$d</string>
+    <string name="number" translatable="false">%1$d</string>
+    <string name="connection_user">Username</string>
+    <string name="connection_password">Password</string>
+    <string name="connection_prefix">Topic prefix</string>
+    <string name="connection_relay_help">The PC needs the same broker and topic prefix. Leave the address empty to turn the relay off</string>
+    <string name="connection_from_pc">These settings come from your PC</string>
+    <string name="connection_from_phone">Set on this phone. Relay changes on the PC are ignored</string>
+    <string name="connection_use_pc">Use the PC\'s settings</string>
+    <string name="connection_bad_host">Enter an IP address or host name</string>
+    <string name="connection_bad_port">Enter a port from 1 to 65535</string>
+    <string name="connection_bad_relay">Write the address as mqtts://host:port</string>
+    <string name="connection_bad_prefix">The topic prefix can\'t contain + or #</string>
+    <string name="save_action">Save</string>
+    <string name="connection_saved">Saved</string>
 </resources>

@@ -25,7 +25,7 @@ internal fun Context.colors() = Colors(resources.configuration.uiMode and Config
 
 internal fun systemBarInsets(insets: WindowInsets): IntArray =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
         intArrayOf(bars.left, bars.top, bars.right, bars.bottom)
     } else {
         @Suppress("DEPRECATION")

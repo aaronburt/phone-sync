@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -131,6 +132,30 @@ internal class Ui(private val activity: Activity) {
             cornerRadius = dp(20).toFloat()
         }
         setOnClickListener { onClick() }
+    }
+
+    fun field(viewId: Int, type: Int) = EditText(activity).apply {
+        id = viewId
+        inputType = type
+        textSize = 16f
+        setTextColor(c.text)
+        setHintTextColor(c.muted)
+        backgroundTintList = ColorStateList.valueOf(c.accent)
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+    }
+
+    fun formRow(label: String, field: EditText) = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(12), dp(16), dp(4))
+        addView(text(label, 13f, muted = true, medium = true).apply { labelFor = field.id })
+        addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    fun actionRow(help: String, button: View) = LinearLayout(activity).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        addView(text(help, 13f, muted = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(12) })
     }
 
     fun gap(height: Int) = View(activity).apply { layoutParams = LinearLayout.LayoutParams(1, dp(height)) }
