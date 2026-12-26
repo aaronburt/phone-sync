@@ -77,6 +77,8 @@ Install the APK, then in the app:
    camera, tap the link it offers, and tap Pair. The key is saved in `%APPDATA%\PhoneSync\secret` on the PC.
    **Make a new key** there disconnects the paired phone.
 
+Nothing the app stores is included in Android backup or device-to-device transfer, so a new phone has to be paired and set up again.
+
 **Pause all sharing** (top of the app, and a button on the notification that shows PhoneSync is running) is a master switch: nothing is sent while it is on, the PC shows "Sharing paused", and your other switches come back as they were when you resume.
 
 ## Wire format
