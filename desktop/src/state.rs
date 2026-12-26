@@ -8,6 +8,7 @@ const MAX_ICONS: usize = 300;
 const MAX_PHOTOS: usize = 200;
 pub const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
 const MAX_ICON_SIDE: usize = 128;
+const PROGRESS_MEMORY: Duration = Duration::from_secs(600);
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +20,7 @@ pub struct Notification {
     pub text: String,
     pub time_ms: i64,
     pub can_reply: bool,
+    pub progress: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +77,7 @@ pub struct State {
     phone_clipboard: Option<String>,
     pub pc_clipboard: Option<(i64, String)>,
     toasts: Vec<Toast>,
+    progressing: HashMap<String, Instant>,
 }
 
 impl State {
@@ -120,7 +123,8 @@ impl State {
             "notification_posted" => {
                 let n = notification(e);
                 let echo = self.own_replies.iter().any(|(key, text)| *key == n.key && *text == n.text);
-                if !echo && !self.notifications.iter().any(|old| old.key == n.key && old.title == n.title && old.text == n.text) {
+                let ongoing_bar = self.follows_progress(&n);
+                if !echo && !ongoing_bar && !self.notifications.iter().any(|old| old.key == n.key && old.title == n.title && old.text == n.text) {
                     let title = if n.title.is_empty() { n.app.clone() } else { format!("{}: {}", n.app, n.title) };
                     let code = crate::code::one_time_code(&format!("{} {}", n.title, n.text));
                     self.toasts.push(Toast { title, text: n.text.clone(), code });
@@ -180,6 +184,16 @@ impl State {
             other => return Err(format!("unknown event type {other:?}")),
         }
         Ok(())
+    }
+
+    fn follows_progress(&mut self, n: &Notification) -> bool {
+        self.progressing.retain(|_, at| at.elapsed() < PROGRESS_MEMORY);
+        if !n.progress {
+            self.progressing.remove(&n.key);
+            return false;
+        }
+        let seen = self.progressing.insert(n.key.clone(), Instant::now()).is_some();
+        seen || self.notifications.iter().any(|old| old.key == n.key)
     }
 
     pub fn phone_status(&self) -> String {
@@ -255,6 +269,7 @@ fn notification(v: &Value) -> Notification {
         text: v.str_field("text"),
         time_ms: v.int_field("time"),
         can_reply: v.get("reply").and_then(Value::as_bool).unwrap_or(false),
+        progress: v.get("progress").and_then(Value::as_bool).unwrap_or(false),
     }
 }
 
@@ -275,6 +290,24 @@ mod tests {
 
     fn events(list: &str) -> String {
         format!(r#"{{"events": [{list}]}}"#)
+    }
+
+    #[test]
+    fn a_progress_bar_pops_up_once_and_again_when_done() {
+        let mut s = State::default();
+        let post = |text: &str, progress: bool| events(&format!(r#"{{"type":"notification_posted","key":"k","app":"Store","text":"{text}","progress":{progress}}}"#));
+        s.apply(&post("10%", true)).unwrap();
+        s.apply(&post("20%", true)).unwrap();
+        assert_eq!(s.take_toasts().len(), 1);
+        assert_eq!(s.notifications.len(), 1);
+        assert_eq!(s.notifications[0].text, "20%");
+        s.apply(&events(r#"{"type":"notification_removed","key":"k"}"#)).unwrap();
+        s.apply(&post("30%", true)).unwrap();
+        assert!(s.take_toasts().is_empty());
+        s.apply(&post("Installed", false)).unwrap();
+        assert_eq!(s.take_toasts().len(), 1);
+        s.apply(&post("5%", true)).unwrap();
+        assert!(s.take_toasts().is_empty());
     }
 
     #[test]

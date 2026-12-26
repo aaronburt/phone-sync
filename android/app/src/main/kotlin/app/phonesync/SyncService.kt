@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.CallLog
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -14,6 +15,8 @@ import org.json.JSONObject
 
 class SyncService : NotificationListenerService() {
     private val handler = Handler(Looper.getMainLooper())
+
+    private val progressGate = ProgressGate()
 
     private val callsChanged = Runnable { sendCalls() }
 
@@ -52,6 +55,7 @@ class SyncService : NotificationListenerService() {
             SyncLog.add("skipped ${sbn.packageName}: $reason")
             return
         }
+        if (!progressGate.allow(sbn.key, inProgress(sbn.notification), SystemClock.elapsedRealtime())) return
         sendIcons(listOf(sbn.packageName))
         Sender.send(this, notificationPosted(this, sbn))
     }
@@ -59,6 +63,7 @@ class SyncService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (!Share.get(this, Share.NOTIFICATIONS)) return
         if (skipReason(this, sbn) != null) return
+        progressGate.forget(sbn.key)
         Sender.send(this, notificationRemoved(sbn))
     }
 
