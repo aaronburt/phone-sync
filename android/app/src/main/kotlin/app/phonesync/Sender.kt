@@ -124,6 +124,10 @@ object Sender {
         Relay.save(context, Seal.open(pc.key, Seal.replyContext(request), sealed).toString(Charsets.UTF_8))
     }
 
+    fun retryDirect() {
+        directFailedAt = null
+    }
+
     fun resendEverything(context: Context) {
         background(context) {
             forgetPictures(context)

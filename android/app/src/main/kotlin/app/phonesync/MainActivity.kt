@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var pcStatus: TextView
     private lateinit var pcDetail: TextView
     private lateinit var batteryStrip: View
+    private lateinit var connectionRow: View
     private lateinit var pauseSwitch: Switch
     private lateinit var notificationSwitch: Switch
     private lateinit var callSwitch: Switch
@@ -69,7 +70,8 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         pauseSwitch = toggle { on -> Share.setPaused(this, on) }
-        column.addView(ui.card(statusLine, ui.switchRow(R.drawable.ic_pause, getString(R.string.pause_title), getString(R.string.pause_help), pauseSwitch)))
+        connectionRow = ui.row(R.drawable.ic_pc, getString(R.string.connection_title), getString(R.string.connection_help), ui.chevron()) { ConnectionActivity.open(this) }
+        column.addView(ui.card(statusLine, connectionRow, ui.switchRow(R.drawable.ic_pause, getString(R.string.pause_title), getString(R.string.pause_help), pauseSwitch)))
 
         batteryStrip = ui.card(
             ui.row(null, getString(R.string.background_restricted), null, ui.text(getString(R.string.background_allow_button), 15f, medium = true).apply { setTextColor(c.warn) }) {
@@ -218,6 +220,7 @@ class MainActivity : Activity() {
             setColor(dot)
             setSize(ui.dp(9), ui.dp(9))
         }, null, null, null)
+        connectionRow.visibility = if (pc == null) View.GONE else View.VISIBLE
         pcDetail.text = if (pc == null) getString(R.string.pc_not_paired_detail) else getString(R.string.pc_at, pc.host)
     }
 

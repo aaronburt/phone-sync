@@ -18,9 +18,13 @@ object Relay {
 
     private fun prefs(context: Context) = context.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
 
-    fun config(context: Context): RelayConfig? {
-        val saved = prefs(context).getString("relay", null) ?: return null
-        val json = JSONObject(saved)
+    fun config(context: Context): RelayConfig? =
+        parse(prefs(context).getString("relay_own", null) ?: prefs(context).getString("relay", null))
+
+    fun isOwn(context: Context): Boolean = prefs(context).contains("relay_own")
+
+    private fun parse(saved: String?): RelayConfig? {
+        val json = JSONObject(saved ?: return null)
         if (!json.has("host")) return null
         return RelayConfig(
             json.getString("host"), json.getInt("port"), json.getString("user"),
@@ -31,9 +35,30 @@ object Relay {
     fun save(context: Context, json: String) {
         if (prefs(context).getString("relay", "{}") == json) return
         prefs(context).edit().putString("relay", json).apply()
+        if (isOwn(context)) return
         SyncLog.add(if (config(context) == null) "relay turned off by the PC" else "relay set up by the PC")
         stop()
         ensure(context)
+    }
+
+    fun saveOwn(context: Context, own: RelayConfig?) {
+        if (own == parse(prefs(context).getString("relay", null))) {
+            usePc(context)
+            return
+        }
+        val json = JSONObject()
+        if (own != null) {
+            json.put("host", own.host).put("port", own.port).put("user", own.user)
+                .put("password", own.password).put("prefix", own.prefix)
+        }
+        prefs(context).edit().putString("relay_own", json.toString()).apply()
+        SyncLog.add(if (own == null) "relay turned off on this phone" else "relay set up on this phone")
+    }
+
+    fun usePc(context: Context) {
+        if (!isOwn(context)) return
+        prefs(context).edit().remove("relay_own").apply()
+        SyncLog.add("relay settings come from the PC again")
     }
 
     fun ensure(context: Context) {

@@ -47,6 +47,9 @@ On the PC, open **Settings** and fill in **Relay** (`mqtts://host:port`, usernam
 these settings, encrypted, the next time it is on the same network as the PC. The phone tries the PC directly
 first and uses the broker only when that fails.
 
+On the phone, **Connection settings** changes the PC's local address and port, and the relay. Relay settings saved
+there replace the PC's until you choose **Use the PC's settings**. Scanning the QR code again resets both.
+
 The broker sees IP addresses, timing, message sizes and topic names, not contents. Windows 10 has no TLS 1.3,
 so a PC on Windows 10 needs a broker that also accepts TLS 1.2.
 
