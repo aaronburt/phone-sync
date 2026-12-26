@@ -60,7 +60,20 @@ fun notificationJson(context: Context, sbn: StatusBarNotification): JSONObject {
         .put("text", text?.toString() ?: "")
         .put("time", sbn.postTime)
         .put("reply", replyTarget(sbn.notification) != null)
+        .put("progress", inProgress(sbn.notification))
 }
+
+fun inProgress(notification: Notification): Boolean {
+    val extras = notification.extras
+    return inProgress(
+        extras.getInt(Notification.EXTRA_PROGRESS),
+        extras.getInt(Notification.EXTRA_PROGRESS_MAX),
+        extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE),
+    )
+}
+
+fun inProgress(progress: Int, max: Int, indeterminate: Boolean): Boolean =
+    indeterminate || (max > 0 && progress < max)
 
 fun skipReason(context: Context, sbn: StatusBarNotification): String? {
     val flags = sbn.notification.flags
