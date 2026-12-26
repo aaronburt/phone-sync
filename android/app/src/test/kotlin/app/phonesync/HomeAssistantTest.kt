@@ -39,7 +39,9 @@ class HomeAssistantTest {
         assertEquals(40, (parseCommand("volume", "40") as HaCommand.Volume).percent)
         assertNull(parseCommand("volume", "101"))
         assertNull(parseCommand("refresh", "ON"))
-        assertNull(parseCommand("lock", "PRESS"))
+        assertTrue(parseCommand("lock", "PRESS") is HaCommand.Lock)
+        assertNull(parseCommand("wipe", "PRESS"))
+        assertEquals("answered_elsewhere", callType(7))
     }
 
     @Test

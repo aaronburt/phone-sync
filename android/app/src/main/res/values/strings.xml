@@ -154,4 +154,32 @@
     <string name="ha_mic">Microphone mute</string>
     <string name="ha_refresh">Refresh button</string>
     <string name="ha_controls_help">Lets Home Assistant act on this phone. While any control is on, the phone keeps a connection open to the server</string>
+    <string name="ha_wifi">Wi-Fi network name</string>
+    <string name="ha_carrier">Carrier</string>
+    <string name="ha_update">App update</string>
+    <string name="ha_update_status">Update status (checks GitHub twice a day)</string>
+    <string name="ha_locate">Locate phone</string>
+    <string name="ha_lock">Lock phone</string>
+    <string name="ha_allow_location">Allow location</string>
+    <string name="ha_allow_background">Allow location all the time</string>
+    <string name="ha_allow_phone">Allow phone state, for the carrier</string>
+    <string name="ha_every">Report unchanged readings every</string>
+    <string name="ha_more">Calls and security</string>
+    <string name="ha_calls">Report calls</string>
+    <string name="ha_calls_help">Sends who called, missed calls and how long, from now on. Needs notification access</string>
+    <string name="ha_admin">Device admin</string>
+    <string name="ha_admin_help">Lets Home Assistant lock the screen and hear about wrong unlock attempts. Never wipes the phone</string>
+    <string name="ha_admin_disable">Home Assistant will no longer be able to lock this phone or hear about wrong unlock attempts.</string>
+    <string name="ha_certificates">Certificates (optional)</string>
+    <string name="ha_client_file">Client certificate from a file</string>
+    <string name="ha_client_system">Client certificate installed on this phone</string>
+    <string name="ha_authority">Private CA certificate</string>
+    <string name="ha_certificates_forget">Forget certificates</string>
+    <string name="ha_certificate_password">Certificate password</string>
+    <string name="ha_certificate_set">Set</string>
+    <string name="ha_certificate_none">None</string>
+    <plurals name="ha_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
 </resources>

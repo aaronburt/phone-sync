@@ -20,6 +20,7 @@ class SyncService : NotificationListenerService() {
     private val callObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) {
             getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonesync:calls").acquire(5000)
+            HomeAssistant.callsChanged(this@SyncService)
             handler.removeCallbacks(callsChanged)
             handler.postDelayed(callsChanged, 1000)
         }

@@ -10,4 +10,5 @@
     <item name="ha_user" type="id" />
     <item name="ha_password" type="id" />
     <item name="ha_name" type="id" />
+    <item name="ha_certificate_password" type="id" />
 </resources>

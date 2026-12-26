@@ -10,7 +10,6 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
 import kotlin.math.roundToInt
 
 object HomeAssistantLink {
@@ -66,7 +65,7 @@ object HomeAssistantLink {
                 if (!hold(plain)) return
                 plain.connect(InetSocketAddress(server.host, server.port), CONNECT_MS)
                 plain.soTimeout = CONNECT_MS
-                val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                val factory = HaTls.factory(context)
                 val tls = factory.createSocket(plain, server.host, server.port, true) as SSLSocket
                 tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
                 tls.startHandshake()
@@ -132,6 +131,14 @@ object HomeAssistantLink {
                     audio.setStreamVolume(AudioManager.STREAM_MUSIC, (command.percent * max / 100f).roundToInt(), 0)
                 }
                 is HaCommand.Mute -> audio.isMicrophoneMute = command.on
+                HaCommand.Locate -> {
+                    HaLocator.find(context)
+                    return
+                }
+                HaCommand.Lock -> {
+                    HomeAssistant.locked(context, HaAdmin.lock(context))
+                    return
+                }
                 HaCommand.Refresh -> {
                     HomeAssistant.refreshed(context)
                     return

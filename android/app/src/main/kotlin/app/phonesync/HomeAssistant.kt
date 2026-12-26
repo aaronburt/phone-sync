@@ -12,6 +12,7 @@ import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
+import org.json.JSONObject
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -41,9 +42,17 @@ object HomeAssistant {
 
     private const val EVENT_LIFE_S = 300
     private const val MAX_WAITING = 50
+    private const val CHECK_EVERY_MS = 12 * 60 * 60 * 1000L
 
     private var lastBoot: Instant? = null
-    private val waiting = ArrayDeque<Pair<Long, String>>()
+    private val waiting = ArrayDeque<Waiting>()
+
+    private class Waiting(val at: Long, val kind: String, val json: String)
+
+    private var latest: String? = null
+    private var updateStatus = "idle"
+    private var updateJson: String? = null
+    private var checkedAt: Long? = null
 
     private val worker = Executors.newSingleThreadExecutor()
     private val queued = AtomicBoolean(false)
@@ -91,7 +100,22 @@ object HomeAssistant {
         changed(context)
     }
 
-    fun sends(context: Context, sensor: Sensor): Boolean = prefs(context).getBoolean("ha_send_${sensor.key}", true)
+    fun sends(context: Context, sensor: Sensor): Boolean =
+        prefs(context).getBoolean("ha_send_${sensor.key}", sensor != Sensor.UPDATE && sensor != Sensor.UPDATE_STATUS)
+
+    fun reportsCalls(context: Context): Boolean = prefs(context).getBoolean("ha_calls", false)
+
+    fun setReportsCalls(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("ha_calls", on).remove("ha_call_cursor").apply()
+        changed(context)
+    }
+
+    fun minutes(context: Context): Int = prefs(context).getInt("ha_minutes", 5)
+
+    fun setMinutes(context: Context, minutes: Int) {
+        prefs(context).edit().putInt("ha_minutes", minutes).apply()
+        changed(context)
+    }
 
     fun setSends(context: Context, sensor: Sensor, on: Boolean) {
         prefs(context).edit().putBoolean("ha_send_${sensor.key}", on).apply()
@@ -111,33 +135,92 @@ object HomeAssistant {
         prefs(context).edit().putStringSet("ha_apps", apps).apply()
     }
 
-    fun notify(context: Context, event: String) {
+    fun notify(context: Context, event: String) = queue(context, "notification", event)
+
+    fun unlockFailed(context: Context, attempts: Int) {
+        if (!enabled(context)) return
+        val event = JSONObject().put("failed_attempts", attempts).put("timestamp", System.currentTimeMillis())
+        queue(context, "unlock_failed", event.toString())
+    }
+
+    fun callsChanged(context: Context) {
+        val app = context.applicationContext
+        if (!enabled(app) || !reportsCalls(app)) return
+        awake(app) {
+            collectCalls(app)
+            sendEvents(app)
+        }
+        changed(app)
+    }
+
+    private fun queue(context: Context, kind: String, json: String) {
         val app = context.applicationContext
         awake(app) {
-            waiting.addLast(SystemClock.elapsedRealtime() to event)
-            while (waiting.size > MAX_WAITING) waiting.removeFirst()
+            add(kind, json)
             sendEvents(app)
         }
     }
 
+    private fun add(kind: String, json: String) {
+        waiting.addLast(Waiting(SystemClock.elapsedRealtime(), kind, json))
+        while (waiting.size > MAX_WAITING) waiting.removeFirst()
+    }
+
+    private fun collectCalls(context: Context) {
+        if (!enabled(context) || !reportsCalls(context) || Share.paused(context)) return
+        val cursor = prefs(context).getLong("ha_call_cursor", -1)
+        val next = if (cursor < 0) {
+            HomeCalls.latest(context)
+        } else {
+            val calls = HomeCalls.after(context, cursor)
+            calls.forEach { add("call", it.second) }
+            calls.maxOfOrNull { it.first }
+        } ?: return
+        prefs(context).edit().putLong("ha_call_cursor", next).apply()
+    }
+
     private fun sendEvents(context: Context) {
         val now = SystemClock.elapsedRealtime()
-        waiting.removeAll { now - it.first > EVENT_LIFE_S * 1000L }
-        if (waiting.isEmpty() || !enabled(context) || !forwards(context) || Share.paused(context)) return
+        waiting.removeAll { now - it.at > EVENT_LIFE_S * 1000L }
+        if (!enabled(context) || Share.paused(context)) return
+        waiting.removeAll { (it.kind == "notification" && !forwards(context)) || (it.kind == "call" && !reportsCalls(context)) }
+        if (waiting.isEmpty()) return
         val server = server(context) ?: return
-        val topic = HaTopics(id(context)).notifications
-        val messages = waiting.map { HaMessage(topic, it.second, EVENT_LIFE_S, retain = false) }
-        if (attempt { publish(server, client(context), messages) }) {
+        val topics = HaTopics(id(context))
+        val messages = waiting.map { HaMessage(topics.event(it.kind), it.json, EVENT_LIFE_S, retain = false) }
+        if (attempt { publish(server, client(context), messages, HaTls.factory(context)) }) {
             waiting.clear()
             lastSent = System.currentTimeMillis()
         }
         onStatusChange?.invoke()
     }
 
+    fun located(context: Context, location: String?, result: String) {
+        val app = context.applicationContext
+        awake(app) {
+            val server = server(app) ?: return@awake
+            if (!allows(app, Control.LOCATE) || !enabled(app) || Share.paused(app)) return@awake
+            val topics = HaTopics(id(app))
+            val messages = mutableListOf(HaMessage(topics.state(Extra.LOCATE_RESULT.key), result))
+            if (location != null) messages.add(0, HaMessage(topics.state(Extra.LOCATION.key), location))
+            attempt { publish(server, client(app), messages, HaTls.factory(app)) }
+        }
+    }
+
+    fun locked(context: Context, result: String) {
+        val app = context.applicationContext
+        awake(app) {
+            val server = server(app) ?: return@awake
+            val message = HaMessage(HaTopics(id(app)).state(Extra.LOCK_RESULT.key), result)
+            attempt { publish(server, client(app), listOf(message), HaTls.factory(app)) }
+        }
+    }
+
     fun allows(context: Context, control: Control): Boolean = prefs(context).getBoolean("ha_control_${control.key}", false)
 
     fun setAllows(context: Context, control: Control, on: Boolean) {
         prefs(context).edit().putBoolean("ha_control_${control.key}", on).apply()
+        if (!on && control == Control.FIND_PHONE) Ringer.stop(context)
         if (on) KeepAlive.start(context)
         HomeAssistantLink.stop()
         changed(context)
@@ -179,6 +262,7 @@ object HomeAssistant {
         if (Share.paused(app) || !queued.compareAndSet(false, true)) return
         awake(app) {
             queued.set(false)
+            collectCalls(app)
             sendEvents(app)
             run(app)
         }
@@ -202,9 +286,10 @@ object HomeAssistant {
         awake(app) {
             val server = server(app) ?: return@awake
             val topics = HaTopics(id(app))
-            val empty = listOf(topics.config, topics.availability, topics.state(REFRESH_RESULT)) +
+            val empty = listOf(topics.config, topics.availability) + Extra.entries.map { topics.state(it.key) } +
                 Sensor.entries.map { topics.state(it) } + Control.entries.map { topics.state(it.key) }
-            attempt { publish(server, client(app), empty.map { HaMessage(it, "") }) }
+            attempt { publish(server, client(app), empty.map { HaMessage(it, "") }, HaTls.factory(app)) }
+            prefs(app).edit().remove("ha_published").apply()
             onStatusChange?.invoke()
         }
     }
@@ -214,7 +299,7 @@ object HomeAssistant {
         awake(app) {
             found(runCatching {
                 val server = server(app) ?: throw IOException("no server saved")
-                retained(server, client(app), "homeassistant/device/+/config")
+                retained(server, client(app), "homeassistant/device/+/config", HaTls.factory(app))
                     .mapNotNull { satelliteDevice(it) }
                     .distinctBy { it.id }
             })
@@ -224,6 +309,7 @@ object HomeAssistant {
     fun takeOver(context: Context, device: HaDevice) {
         val edit = prefs(context).edit().putString("ha_id", device.id).putString("ha_name", device.name)
         device.controls.forEach { edit.putBoolean("ha_control_${it.key}", true) }
+        if (device.calls) edit.putBoolean("ha_calls", true)
         edit.apply()
         HomeAssistantLink.stop()
         if (device.controls.isNotEmpty()) KeepAlive.start(context)
@@ -250,8 +336,9 @@ object HomeAssistant {
         val on = enabled(context)
         val topics = HaTopics(id(context))
         if (!on) {
+            HaAlarm.cancel(context)
             if (!prefs(context).getBoolean("ha_online", false)) return
-            if (attempt { publish(server, client(context), listOf(HaMessage(topics.availability, "offline"))) }) {
+            if (attempt { publish(server, client(context), listOf(HaMessage(topics.availability, "offline")), HaTls.factory(context)) }) {
                 prefs(context).edit().putBoolean("ha_online", false).apply()
                 lastSent = null
             }
@@ -260,30 +347,57 @@ object HomeAssistant {
         }
         val sensors = Sensor.entries.filter { sends(context, it) }.toSet()
         val controls = Control.entries.filter { allows(context, it) }.toSet()
-        val published = prefs(context).getStringSet("ha_published", null).orEmpty()
-        val removed = Control.entries.filter { it.key in published && it !in controls }.toSet()
-        val values = read(context).filterKeys { it in sensors }.mapKeys { it.key.key } + states(context, controls)
+        val features = controls.map { it.key }.toSet() + if (reportsCalls(context)) setOf(CALL_LOG) else emptySet()
+        val current = sensors.map { it.key }.toSet() + features
+        val removed = prefs(context).getStringSet("ha_published", null).orEmpty() - current
+        if (Sensor.UPDATE in sensors || Sensor.UPDATE_STATUS in sensors) checkForUpdate(context)
+        val values = read(context).filterKeys { it in sensors }.mapKeys { it.key.key } + states(context, controls) +
+            if (CALL_LOG in features) HomeCalls.summary(context) else emptyMap()
         val summary = values.toString()
+        HaAlarm.schedule(context, minutes(context))
         val now = SystemClock.elapsedRealtime()
-        if (!updateDue(summary != sentValues, sentAt?.let { now - it }, triedAt?.let { now - it })) return
+        if (!updateDue(summary != sentValues, sentAt?.let { now - it }, triedAt?.let { now - it }, minutes(context) * 60_000L)) return
         triedAt = now
-        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+        val version = version(context)
         val phone = HaPhone(name(context), Build.MANUFACTURER, Build.MODEL, version, Build.VERSION.RELEASE)
         val messages = mutableListOf(
-            HaMessage(topics.config, discovery(id(context), phone, sensors, controls, removed).toString(), CONFIG_LIFE_S),
+            HaMessage(topics.config, discovery(id(context), phone, sensors, features, removed).toString(), CONFIG_LIFE_S),
             HaMessage(topics.availability, "online"),
         )
         values.forEach { (key, value) -> messages.add(HaMessage(topics.state(key), value, STATE_LIFE_S)) }
-        removed.forEach { messages.add(HaMessage(topics.state(it.key), "")) }
-        Sensor.entries.filter { it !in sensors }.forEach { messages.add(HaMessage(topics.state(it), "")) }
-        if (attempt { publish(server, client(context), messages) }) {
-            prefs(context).edit().putBoolean("ha_online", true)
-                .putStringSet("ha_published", controls.map { it.key }.toSet()).apply()
+        removed.forEach { key ->
+            messages.add(HaMessage(topics.state(key), ""))
+            Extra.entries.filter { it.requires == key }.forEach { messages.add(HaMessage(topics.state(it.key), "")) }
+        }
+        if (attempt { publish(server, client(context), messages, HaTls.factory(context)) }) {
+            prefs(context).edit().putBoolean("ha_online", true).putStringSet("ha_published", current).apply()
             sentValues = summary
             sentAt = now
             lastSent = System.currentTimeMillis()
         }
         onStatusChange?.invoke()
+    }
+
+    private fun version(context: Context): String =
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
+
+    private fun checkForUpdate(context: Context) {
+        val now = SystemClock.elapsedRealtime()
+        checkedAt?.let { if (now - it < CHECK_EVERY_MS) return }
+        checkedAt = now
+        val installed = version(context)
+        val json = JSONObject().put("installed_version", installed)
+        try {
+            val newer = Update.check(installed)
+            latest = newer?.version ?: installed
+            updateStatus = if (newer == null) "up_to_date" else "ready"
+            if (newer != null) json.put("title", "PhoneSync ${newer.version}").put("release_url", newer.url)
+            json.put("latest_version", latest)
+        } catch (e: Exception) {
+            updateStatus = "failed"
+            json.put("release_summary", "Update check failed: ${e.message}".take(255))
+        }
+        updateJson = json.toString()
     }
 
     fun id(context: Context): String {
@@ -393,8 +507,8 @@ object HomeAssistant {
         refresh(app)
         awake(app) {
             val server = server(app) ?: return@awake
-            val result = HaMessage(HaTopics(id(app)).state(REFRESH_RESULT), if (error == null) "ok" else "failed", STATE_LIFE_S)
-            attempt { publish(server, client(app), listOf(result)) }
+            val result = HaMessage(HaTopics(id(app)).state(Extra.REFRESH_RESULT.key), if (error == null) "ok" else "failed", STATE_LIFE_S)
+            attempt { publish(server, client(app), listOf(result), HaTls.factory(app)) }
         }
     }
 
@@ -448,6 +562,10 @@ object HomeAssistant {
         runCatching { StatFs(Environment.getDataDirectory().path).availableBytes }.onSuccess {
             values[Sensor.STORAGE] = gigabytes(it)
         }
+        values[Sensor.WIFI] = HaPhoneState.wifi(context, network)
+        values[Sensor.CARRIER] = HaPhoneState.carrier(context)
+        updateJson?.let { values[Sensor.UPDATE] = it }
+        values[Sensor.UPDATE_STATUS] = updateStatus
         return values
     }
 }

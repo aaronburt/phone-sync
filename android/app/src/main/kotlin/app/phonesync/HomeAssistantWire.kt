@@ -37,6 +37,13 @@ enum class Sensor(
         "ringer_mode", R.string.ha_ringer, "Ringer mode", "mdi:volume-high",
         deviceClass = "enum", options = listOf("normal", "vibrate", "silent"),
     ),
+    WIFI("wifi_ssid", R.string.ha_wifi, "Wi-Fi network", "mdi:wifi"),
+    CARRIER("carrier", R.string.ha_carrier, "Carrier", "mdi:sim"),
+    UPDATE("app_update", R.string.ha_update, "App update", "mdi:update", platform = "update", deviceClass = "firmware"),
+    UPDATE_STATUS(
+        "update_status", R.string.ha_update_status, "Update status", "mdi:cloud-download",
+        deviceClass = "enum", options = listOf("idle", "checking", "up_to_date", "downloading", "ready", "failed"),
+    ),
 }
 
 enum class Control(
@@ -51,9 +58,45 @@ enum class Control(
     VOLUME("volume_media", R.string.ha_volume, "Media volume", "mdi:volume-high", "number", "volume"),
     MIC_MUTE("mic_muted", R.string.ha_mic, "Microphone muted", "mdi:microphone-off", "switch", "mute"),
     REFRESH("refresh_discovery", R.string.ha_refresh, "Refresh discovery", "mdi:refresh", "button", "refresh"),
+    LOCATE("locate_phone", R.string.ha_locate, "Locate phone", "mdi:crosshairs-gps", "button", "locate"),
+    LOCK("lock_phone", R.string.ha_lock, "Lock phone", "mdi:phone-lock", "button", "lock"),
 }
 
-const val REFRESH_RESULT = "refresh_result"
+const val CALL_LOG = "call_log"
+
+enum class Extra(
+    val key: String,
+    val requires: String,
+    val english: String,
+    val icon: String,
+    val platform: String = "sensor",
+    val options: List<String>? = null,
+    val diagnostic: Boolean = true,
+) {
+    REFRESH_RESULT("refresh_result", "refresh_discovery", "Refresh result", "mdi:refresh-circle", options = listOf("ok", "partial", "failed")),
+    LOCATION("location", "locate_phone", "Location", "mdi:cellphone-marker", platform = "device_tracker", diagnostic = false),
+    LOCATE_RESULT(
+        "locate_result", "locate_phone", "Locate result", "mdi:crosshairs-question",
+        options = listOf("ok", "permission_denied", "background_location_needed", "location_off", "timed_out"),
+    ),
+    LOCK_RESULT("lock_result", "lock_phone", "Lock result", "mdi:lock-question", options = listOf("locked", "not_admin")),
+    MISSED_CALLS("missed_calls", CALL_LOG, "Missed calls", "mdi:phone-missed", diagnostic = false),
+    LAST_CALL(
+        "last_call", CALL_LOG, "Last call", "mdi:phone-log", diagnostic = false,
+        options = listOf("incoming", "outgoing", "missed", "voicemail", "rejected", "blocked", "answered_elsewhere", "other", "none"),
+    ),
+}
+
+fun callType(androidType: Int): String = when (androidType) {
+    1 -> "incoming"
+    2 -> "outgoing"
+    3 -> "missed"
+    4 -> "voicemail"
+    5 -> "rejected"
+    6 -> "blocked"
+    7 -> "answered_elsewhere"
+    else -> "other"
+}
 
 sealed class HaCommand(val control: Control) {
     class Ring(val on: Boolean) : HaCommand(Control.FIND_PHONE)
@@ -63,6 +106,10 @@ sealed class HaCommand(val control: Control) {
     class Mute(val on: Boolean) : HaCommand(Control.MIC_MUTE)
 
     object Refresh : HaCommand(Control.REFRESH)
+
+    object Locate : HaCommand(Control.LOCATE)
+
+    object Lock : HaCommand(Control.LOCK)
 }
 
 fun parseCommand(action: String, payload: String): HaCommand? {
@@ -77,6 +124,8 @@ fun parseCommand(action: String, payload: String): HaCommand? {
         "mute" -> on?.let { HaCommand.Mute(it) }
         "volume" -> value.toIntOrNull()?.takeIf { it in 0..100 }?.let { HaCommand.Volume(it) }
         "refresh" -> HaCommand.Refresh.takeIf { value.uppercase() == "PRESS" }
+        "locate" -> HaCommand.Locate.takeIf { value.uppercase() == "PRESS" }
+        "lock" -> HaCommand.Lock.takeIf { value.uppercase() == "PRESS" }
         else -> null
     }
 }
@@ -84,7 +133,9 @@ fun parseCommand(action: String, payload: String): HaCommand? {
 class HaTopics(private val id: String) {
     val config = "homeassistant/device/satellite_$id/config"
     val availability = "satellite/$id/availability"
-    val notifications = "satellite/$id/event/notification"
+    val notifications get() = event("notification")
+
+    fun event(kind: String) = "satellite/$id/event/$kind"
 
     val commands = "satellite/$id/cmd/"
 
@@ -97,20 +148,21 @@ class HaTopics(private val id: String) {
 
 class HaPhone(val name: String, val manufacturer: String, val model: String, val version: String, val android: String)
 
-class HaDevice(val id: String, val name: String, val controls: Set<Control> = emptySet())
+class HaDevice(val id: String, val name: String, val controls: Set<Control> = emptySet(), val calls: Boolean = false)
 
 fun discovery(
     id: String,
     phone: HaPhone,
     sensors: Set<Sensor>,
-    controls: Set<Control> = emptySet(),
-    removed: Set<Control> = emptySet(),
+    features: Set<String> = emptySet(),
+    removed: Set<String> = emptySet(),
 ): JSONObject {
     val topics = HaTopics(id)
     val components = JSONObject()
+    fun stub(key: String, platform: String) = components.put(key, JSONObject().put("platform", platform))
     for (sensor in Sensor.entries) {
         if (sensor !in sensors) {
-            components.put(sensor.key, JSONObject().put("platform", sensor.platform))
+            if (sensor.key in removed) stub(sensor.key, sensor.platform)
             continue
         }
         val component = JSONObject()
@@ -129,22 +181,18 @@ fun discovery(
         components.put(sensor.key, component)
     }
     for (control in Control.entries) {
-        if (control in controls) {
+        if (control.key in features) {
             components.put(control.key, component(id, topics, control))
-        } else if (control in removed) {
-            components.put(control.key, JSONObject().put("platform", control.platform))
-            if (control == Control.REFRESH) components.put(REFRESH_RESULT, JSONObject().put("platform", "sensor"))
+        } else if (control.key in removed) {
+            stub(control.key, control.platform)
         }
     }
-    if (Control.REFRESH in controls) {
-        components.put(
-            REFRESH_RESULT,
-            JSONObject()
-                .put("platform", "sensor").put("unique_id", "${id}_$REFRESH_RESULT").put("name", "Refresh result")
-                .put("state_topic", topics.state(REFRESH_RESULT)).put("entity_category", "diagnostic")
-                .put("device_class", "enum").put("icon", "mdi:refresh-circle")
-                .put("options", JSONArray(listOf("ok", "partial", "failed"))),
-        )
+    for (extra in Extra.entries) {
+        if (extra.requires in features) {
+            components.put(extra.key, component(id, topics, extra))
+        } else if (extra.requires in removed) {
+            stub(extra.key, extra.platform)
+        }
     }
     return JSONObject()
         .put(
@@ -176,20 +224,34 @@ private fun component(id: String, topics: HaTopics, control: Control): JSONObjec
     return component
 }
 
+private fun component(id: String, topics: HaTopics, extra: Extra): JSONObject {
+    val component = JSONObject()
+        .put("platform", extra.platform)
+        .put("unique_id", "${id}_${extra.key}")
+        .put("name", extra.english)
+        .put("icon", extra.icon)
+    component.put(if (extra == Extra.LOCATION) "json_attributes_topic" else "state_topic", topics.state(extra.key))
+    if (extra.diagnostic) component.put("entity_category", "diagnostic")
+    if (extra == Extra.MISSED_CALLS) component.put("state_class", "measurement")
+    extra.options?.let { component.put("device_class", "enum").put("options", JSONArray(it)) }
+    return component
+}
+
 fun satelliteDevice(config: String): HaDevice? = runCatching {
     val device = JSONObject(config).getJSONObject("device")
     val identifier = device.getJSONArray("identifiers").getString(0)
     if (!identifier.startsWith("satellite_android_")) return null
     val components = JSONObject(config).optJSONObject("components")
     val controls = Control.entries.filter { components?.optJSONObject(it.key)?.has("command_topic") == true }
-    HaDevice(identifier.removePrefix("satellite_android_"), device.getString("name"), controls.toSet())
+    val calls = components?.optJSONObject(Extra.MISSED_CALLS.key)?.has("state_topic") == true
+    HaDevice(identifier.removePrefix("satellite_android_"), device.getString("name"), controls.toSet(), calls)
 }.getOrNull()
 
 fun gigabytes(bytes: Long): String =
     BigDecimal(bytes.coerceAtLeast(0)).divide(BigDecimal(1_000_000_000L), 2, RoundingMode.HALF_UP).toPlainString()
 
-fun updateDue(changed: Boolean, sinceSentMs: Long?, sinceTriedMs: Long?): Boolean = when {
+fun updateDue(changed: Boolean, sinceSentMs: Long?, sinceTriedMs: Long?, everyMs: Long = 300_000): Boolean = when {
     sinceTriedMs != null && sinceTriedMs < 30_000 -> false
     sinceSentMs == null -> true
-    else -> changed || sinceSentMs >= 300_000
+    else -> changed || sinceSentMs >= everyMs - 1_000
 }
