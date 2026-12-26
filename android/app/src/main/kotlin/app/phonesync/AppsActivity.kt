@@ -25,10 +25,12 @@ class AppsActivity : Activity() {
     private var all: List<AppRow> = emptyList()
     private var shown: List<AppRow> = emptyList()
     private var changed = false
+    private var home = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         c = colors()
+        home = intent.getBooleanExtra(HOME, false)
         all = launchableApps()
         shown = all
 
@@ -55,7 +57,7 @@ class AppsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(c.bg)
             addView(Ui(this@AppsActivity).heading(getString(R.string.apps_title), back = true))
-            addView(title(getString(R.string.apps_help), 13f, muted = true))
+            addView(title(getString(if (home) R.string.ha_apps_help else R.string.apps_help), 13f, muted = true))
             addView(search)
             addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             setOnApplyWindowInsetsListener { view, insets ->
@@ -98,10 +100,18 @@ class AppsActivity : Activity() {
                 addView(title(row.label, 15f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(toggle)
             }
-            toggle.isChecked = Apps.allowed(this@AppsActivity, row.packageName)
+            toggle.isChecked = if (home) {
+                row.packageName in HomeAssistant.apps(this@AppsActivity)
+            } else {
+                Apps.allowed(this@AppsActivity, row.packageName)
+            }
             toggle.setOnCheckedChangeListener { _, on ->
-                Apps.setAllowed(this@AppsActivity, row.packageName, on)
-                changed = true
+                if (home) {
+                    HomeAssistant.setApp(this@AppsActivity, row.packageName, on)
+                } else {
+                    Apps.setAllowed(this@AppsActivity, row.packageName, on)
+                    changed = true
+                }
             }
             return line
         }
@@ -118,6 +128,9 @@ class AppsActivity : Activity() {
     }
 
     companion object {
-        fun open(context: Context) = context.startActivity(Intent(context, AppsActivity::class.java))
+        private const val HOME = "home_assistant"
+
+        fun open(context: Context, homeAssistant: Boolean = false) =
+            context.startActivity(Intent(context, AppsActivity::class.java).putExtra(HOME, homeAssistant))
     }
 }

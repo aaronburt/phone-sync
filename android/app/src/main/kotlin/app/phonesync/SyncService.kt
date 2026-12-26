@@ -46,6 +46,7 @@ class SyncService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        HomeNotifications.posted(this, sbn)
         if (!Share.get(this, Share.NOTIFICATIONS)) return
         val reason = skipReason(this, sbn)
         if (reason != null) {
@@ -57,6 +58,7 @@ class SyncService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        HomeNotifications.removed(this, sbn)
         if (!Share.get(this, Share.NOTIFICATIONS)) return
         if (skipReason(this, sbn) != null) return
         Sender.send(this, notificationRemoved(sbn))

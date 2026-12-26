@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var triggerChoice: RadioButton
     private lateinit var alwaysChoice: RadioButton
     private lateinit var appsSummary: TextView
+    private lateinit var homeSummary: TextView
     private lateinit var updateStatus: TextView
     private lateinit var updateButton: Button
     private var updatePage: String? = null
@@ -116,6 +117,11 @@ class MainActivity : Activity() {
             ui.row(R.drawable.ic_send, getString(R.string.clipboard_send_button), null, iconTint = c.accent, titleColor = c.accent) { sendClipboard() },
         ))
 
+        val homeRow = ui.row(R.drawable.ic_home, getString(R.string.ha_title), "", ui.chevron()) { HomeAssistantActivity.open(this) }
+        homeSummary = ui.help(homeRow).apply { visibility = View.VISIBLE }
+        column.addView(ui.label(getString(R.string.section_ha)))
+        column.addView(ui.card(homeRow))
+
         autoChoice = RadioButton(this).apply { isClickable = false }
         triggerChoice = RadioButton(this).apply { isClickable = false }
         alwaysChoice = RadioButton(this).apply { isClickable = false }
@@ -158,12 +164,14 @@ class MainActivity : Activity() {
         KeepAlive.onConnectionChange = { runOnUiThread { refresh() } }
         KeepAlive.start(this)
         KeepAlive.checkIn(this)
+        HomeAssistant.onStatusChange = { runOnUiThread { refresh() } }
         refresh()
     }
 
     override fun onPause() {
         Share.onPauseChange = null
         KeepAlive.onConnectionChange = null
+        HomeAssistant.onStatusChange = null
         super.onPause()
     }
 
@@ -202,6 +210,7 @@ class MainActivity : Activity() {
         alwaysChoice.isChecked = mode == Mode.ALWAYS
         val turnedOff = Apps.blocked(this).size
         appsSummary.text = if (turnedOff == 0) getString(R.string.apps_summary_all) else resources.getQuantityString(R.plurals.apps_summary_some, turnedOff, turnedOff)
+        homeSummary.text = HomeAssistant.summary(this)
         refreshing = false
         val unrestricted = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         batteryStrip.visibility = if (unrestricted) View.GONE else View.VISIBLE

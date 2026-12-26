@@ -31,7 +31,8 @@ class KeepAlive : Service() {
         override fun run() {
             if (follow()) return
             if (current == Level.HELD) lock.acquire(LOCK_MS)
-            Sender.send(this@KeepAlive, helloEvent(this@KeepAlive))
+            if (PcStore.get(this@KeepAlive) != null) Sender.send(this@KeepAlive, helloEvent(this@KeepAlive))
+            HomeAssistant.update(this@KeepAlive)
             handler.postDelayed(this, HELLO_MS)
         }
     }
@@ -51,6 +52,7 @@ class KeepAlive : Service() {
                 return
             }
             val changed = follow()
+            HomeAssistant.update(context)
             if (!changed && current == Level.SLEEP && intent.action == Intent.ACTION_SCREEN_ON) checkIn(context)
         }
     }
@@ -183,7 +185,9 @@ class KeepAlive : Service() {
         }
 
         fun checkIn(context: Context) {
-            if (level(context) == Level.HELD || PcStore.get(context) == null) return
+            if (level(context) == Level.HELD) return
+            HomeAssistant.update(context)
+            if (PcStore.get(context) == null) return
             Sender.send(context, helloEvent(context))
             if (Share.get(context, Share.CLIPBOARD)) Clipboard.poll(context)
         }
@@ -193,7 +197,7 @@ class KeepAlive : Service() {
         }
 
         fun start(context: Context) {
-            if (instance != null || PcStore.get(context) == null) return
+            if (instance != null || (PcStore.get(context) == null && !HomeAssistant.enabled(context))) return
             try {
                 context.startForegroundService(Intent(context, KeepAlive::class.java))
             } catch (e: IllegalStateException) {

@@ -52,6 +52,21 @@ object Mqtt {
         write(payload)
     }
 
+    fun retain(topic: String, id: Int, payload: ByteArray, lifeSeconds: Int = 0): ByteArray = packet(0x33) {
+        text(topic)
+        short(id)
+        if (lifeSeconds > 0) {
+            write(5)
+            write(0x02)
+            int(lifeSeconds)
+        } else {
+            write(0)
+        }
+        write(payload)
+    }
+
+    val DISCONNECT_NORMAL = byteArrayOf(0xE0.toByte(), 0)
+
     fun puback(id: Int): ByteArray = packet(0x40) { short(id) }
 
     fun read(input: InputStream, first: Int): MqttPacket {
