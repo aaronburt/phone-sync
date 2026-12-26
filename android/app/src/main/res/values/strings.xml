@@ -23,6 +23,11 @@
     <string name="share_contacts_help">For numbers in the call log. Only the name and photo leave the phone</string>
     <string name="share_clipboard_title">Clipboard</string>
     <string name="share_clipboard_help">Text copied on the PC comes here. Use Share to send the other way</string>
+    <string name="share_location_title">Find my phone</string>
+    <string name="share_location_help">Lets the PC ask where this phone is. Needs location set to Allow all the time</string>
+    <string name="location_dialog_title">Allow location all the time</string>
+    <string name="location_dialog_message">So your PC can find this phone while the screen is off, open Permissions, then Location, and choose Allow all the time. PhoneSync only looks up the location when your PC asks.</string>
+    <string name="location_dialog_action">Continue</string>
     <string name="clipboard_send_button">Send clipboard to PC</string>
     <string name="clipboard_off">Turn on Share the clipboard in PhoneSync first</string>
     <string name="clipboard_sent">Sent to the PC</string>

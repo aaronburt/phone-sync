@@ -5,6 +5,8 @@ mod code;
 mod commands;
 mod config;
 mod json;
+mod map;
+mod mapview;
 mod pairing;
 mod qr;
 mod relay;
@@ -237,6 +239,17 @@ fn main() {
         }
     });
 
+    mapview::connect(&ui, state.clone());
+    ui.on_find_clicked({
+        let (state, weak, queue, send) = (state.clone(), ui.as_weak(), queue.clone(), send.clone());
+        move || {
+            send(Action::Locate);
+            if let Some(ui) = weak.upgrade() {
+                refresh(&ui, &state, &queue);
+            }
+        }
+    });
+
     let seen_path = config::file("missed_seen");
     state.lock().unwrap().missed_seen_ms = std::fs::read_to_string(&seen_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     ui.on_mark_calls_seen({
@@ -380,7 +393,12 @@ fn main() {
                 match pairing::replace(&key_path) {
                     Ok(new_key) => {
                         let _ = std::fs::remove_file(config::file("paired"));
-                        state.lock().unwrap().paired = false;
+                        {
+                            let mut s = state.lock().unwrap();
+                            s.paired = false;
+                            s.location = None;
+                        }
+                        ui.invoke_map_changed();
                         show_pair(&ui, &new_key);
                         *key.lock().unwrap() = new_key;
                         ui.set_error_text("".into());
@@ -447,7 +465,7 @@ fn main() {
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), {
         let (state, weak, queue) = (state.clone(), ui.as_weak(), queue.clone());
         let ticks = std::cell::Cell::new(0u32);
-        let shown = std::cell::RefCell::new((String::new(), String::new(), false));
+        let shown = std::cell::RefCell::new((String::new(), String::new(), false, String::new(), false));
         let relay = relay.clone();
         let relay_shown = std::cell::RefCell::new(String::new());
         move || {
@@ -458,7 +476,7 @@ fn main() {
                     ui.set_relay_status(status.as_str().into());
                     *relay_shown.borrow_mut() = status;
                 }
-                let now = (queue.ring_status(), queue.reply_status(), queue.ringing());
+                let now = (queue.ring_status(), queue.reply_status(), queue.ringing(), queue.locate_status(), queue.locating());
                 let changed = *shown.borrow() != now;
                 *shown.borrow_mut() = now;
                 if changed || ticks.get().is_multiple_of(3) {
@@ -609,6 +627,11 @@ fn refresh(ui: &MainWindow, state: &Shared, queue: &commands::Queue) {
     ui.set_ringing(queue.ringing());
     ui.set_ring_status(queue.ring_status().into());
     ui.set_reply_status(queue.reply_status().into());
+    ui.set_can_find(s.can_control && s.phone_shares_location && !s.paused && s.reachable());
+    ui.set_locating(queue.locating());
+    ui.set_find_status(queue.locate_status().into());
+    ui.set_has_location(s.location.is_some());
+    ui.set_location_text(s.location.map(|l| location_text(now, l)).unwrap_or_default().into());
     if s.paired && ui.get_tab() == 2 {
         ui.set_tab(3);
     }
@@ -620,6 +643,18 @@ fn refresh(ui: &MainWindow, state: &Shared, queue: &commands::Queue) {
     ui.set_app_names(ModelRc::new(VecModel::from(names)));
     ui.set_notifications(ModelRc::new(VecModel::from(notifications)));
     ui.set_calls(ModelRc::new(VecModel::from(calls)));
+    drop(s);
+    ui.invoke_map_changed();
+}
+
+fn location_text(now: i64, l: state::Location) -> String {
+    let found = format!("Where the phone was {}", ago(now, l.time_ms));
+    let accuracy = match l.accuracy_m.round() as i64 {
+        ..=0 => String::new(),
+        m @ ..=999 => format!(", accurate to about {m} m"),
+        m => format!(", accurate to about {} km", (m + 500) / 1000),
+    };
+    format!("{found}{accuracy}. {:.5}, {:.5}", l.lat, l.lon)
 }
 
 const ALL_APPS: &str = "All apps";
@@ -696,6 +731,14 @@ mod tests {
         assert!(call_matches(1, "missed") && !call_matches(1, "incoming"));
         assert!(call_matches(2, "incoming") && !call_matches(2, "outgoing"));
         assert!(call_matches(3, "outgoing") && !call_matches(3, "missed"));
+    }
+
+    #[test]
+    fn location_labels() {
+        let l = state::Location { lat: 51.4779, lon: -0.0015, accuracy_m: 12.4, time_ms: 1_000 };
+        assert_eq!(location_text(1_000, l), "Where the phone was just now, accurate to about 12 m. 51.47790, -0.00150");
+        let rough = state::Location { accuracy_m: 2_400.0, ..l };
+        assert!(location_text(301_000, rough).starts_with("Where the phone was 5 min ago, accurate to about 2 km."));
     }
 
     #[test]

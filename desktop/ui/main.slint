@@ -49,6 +49,12 @@ export struct CallItem {
     missed: bool,
 }
 
+export struct MapTile {
+    picture: image,
+    dx: length,
+    dy: length,
+}
+
 component NavButton inherits Rectangle {
     in property <string> label;
     in property <image> icon;
@@ -132,6 +138,120 @@ component HeaderCell inherits Text {
     font-size: 12px;
     font-weight: 600;
     vertical-alignment: center;
+}
+
+component Button inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    height: 34px;
+    width: button-text.preferred-width + 28px;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.hover : Theme.raised;
+    button-text := Text { text: root.label; font-size: 13px; color: Theme.text; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component MapView inherits Rectangle {
+    in property <[MapTile]> tiles;
+    in property <length> pin-x;
+    in property <length> pin-y;
+    in property <length> pin-radius;
+    callback panned(length, length);
+    callback zoomed(int, length, length);
+    callback recentre();
+    callback open-link(string);
+
+    clip: true;
+    background: Theme.surface;
+
+    for tile in root.tiles: Image {
+        x: root.width / 2 + tile.dx;
+        y: root.height / 2 + tile.dy;
+        width: 256px;
+        height: 256px;
+        source: tile.picture;
+    }
+
+    Rectangle {
+        x: root.width / 2 + root.pin-x - self.width / 2;
+        y: root.height / 2 + root.pin-y - self.height / 2;
+        width: root.pin-radius * 2;
+        height: root.pin-radius * 2;
+        border-radius: root.pin-radius;
+        border-width: 1px;
+        border-color: #0F6CBD99;
+        background: #0F6CBD26;
+    }
+    Rectangle {
+        x: root.width / 2 + root.pin-x - self.width / 2;
+        y: root.height / 2 + root.pin-y - self.height / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        border-width: 3px;
+        border-color: #FFFFFF;
+        background: #0F6CBD;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: #00000066;
+    }
+
+    drag := TouchArea {
+        property <length> last-x;
+        property <length> last-y;
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
+            }
+        }
+        moved => {
+            root.panned(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
+            self.last-x = self.mouse-x;
+            self.last-y = self.mouse-y;
+        }
+        scroll-event(event) => {
+            if event.delta-y != 0 {
+                root.zoomed(event.delta-y > 0 ? 1 : -1, self.mouse-x - root.width / 2, self.mouse-y - root.height / 2);
+            }
+            accept
+        }
+        double-clicked => { root.zoomed(1, self.mouse-x - root.width / 2, self.mouse-y - root.height / 2); }
+    }
+
+    VerticalLayout {
+        x: 12px;
+        y: 12px;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: 4px;
+        Button { width: 34px; label: "+"; clicked => { root.zoomed(1, 0px, 0px); } }
+        Button { width: 34px; label: "\u{2212}"; clicked => { root.zoomed(-1, 0px, 0px); } }
+    }
+    Button {
+        x: parent.width - self.width - 12px;
+        y: 12px;
+        label: "Centre on phone";
+        clicked => { root.recentre(); }
+    }
+    Rectangle {
+        x: parent.width - self.width;
+        y: parent.height - self.height;
+        width: credit.preferred-width + 12px;
+        height: 20px;
+        background: #FFFFFFD9;
+        credit := Text {
+            text: "\u{00A9} OpenStreetMap contributors";
+            font-size: 11px;
+            color: #0F5BA8;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open-link("https://www.openstreetmap.org/copyright"); }
+        }
+    }
 }
 
 component PairPanel inherits VerticalLayout {
@@ -225,6 +345,26 @@ export component MainWindow inherits Window {
     in-out property <bool> toasts: true;
     in-out property <bool> copy-codes;
     in-out property <bool> clipboard;
+    in property <bool> can-find;
+    in property <bool> locating;
+    in property <bool> has-location;
+    in property <string> location-text;
+    in property <string> find-status;
+    in property <[MapTile]> map-tiles;
+    in property <length> pin-x;
+    in property <length> pin-y;
+    in property <length> pin-radius;
+    in property <string> map-status;
+    out property <length> map-width;
+    out property <length> map-height;
+    callback find-clicked();
+    callback map-changed();
+    callback map-panned(length, length);
+    callback map-zoomed(int, length, length);
+    callback map-recentre();
+    callback open-location();
+    callback open-link(string);
+    changed tab => { root.map-changed(); }
     in property <bool> can-ring;
     in property <bool> ringing;
     in property <string> ring-status;
@@ -325,6 +465,12 @@ export component MainWindow inherits Window {
                         alert: root.missed-badge;
                         active: root.tab == 1;
                         clicked => { root.tab = 1; }
+                    }
+                    NavButton {
+                        label: "Find my phone";
+                        icon: @image-url("icons/pin.svg");
+                        active: root.tab == 4;
+                        clicked => { root.tab = 4; }
                     }
                     if !root.paired: NavButton {
                         label: "Pair a phone";
@@ -570,6 +716,63 @@ export component MainWindow inherits Window {
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.divider; }
                     }
                 }
+            }
+
+            if root.tab == 4: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: "Find my phone";
+                        font-size: 22px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    if root.has-location: Button { label: "Open in browser"; clicked => { root.open-location(); } }
+                    if root.can-find: Button {
+                        label: root.locating ? "Finding..." : (root.has-location ? "Update location" : "Find my phone");
+                        clicked => { if !root.locating { root.find-clicked(); } }
+                    }
+                }
+                if root.find-status != "": Text { text: root.find-status; font-size: 13px; color: Theme.text-3; wrap: word-wrap; }
+                if root.location-text != "": Text { text: root.location-text; font-size: 14px; color: Theme.text-2; wrap: word-wrap; }
+                if !root.has-location: Text {
+                    text: root.can-find
+                        ? "Press Find my phone to ask your phone where it is. The map comes from OpenStreetMap, whose servers see this PC's address and roughly which area you view."
+                        : "To use this, turn on Find my phone in the phone app and allow location all the time. If you don't see that switch, update the phone app. The phone also has to be reachable.";
+                    wrap: word-wrap;
+                    font-size: 14px;
+                    color: Theme.text-3;
+                    vertical-stretch: 1;
+                    vertical-alignment: top;
+                }
+                if root.has-location: MapView {
+                    vertical-stretch: 1;
+                    tiles: root.map-tiles;
+                    pin-x: root.pin-x;
+                    pin-y: root.pin-y;
+                    pin-radius: root.pin-radius;
+                    init => {
+                        root.map-width = self.width;
+                        root.map-height = self.height;
+                        root.map-changed();
+                    }
+                    changed width => {
+                        root.map-width = self.width;
+                        root.map-changed();
+                    }
+                    changed height => {
+                        root.map-height = self.height;
+                        root.map-changed();
+                    }
+                    panned(dx, dy) => { root.map-panned(dx, dy); }
+                    zoomed(steps, x, y) => { root.map-zoomed(steps, x, y); }
+                    recentre => { root.map-recentre(); }
+                    open-link(url) => { root.open-link(url); }
+                }
+                if root.map-status != "" && root.has-location: Text { text: root.map-status; font-size: 13px; color: Theme.bad; }
             }
 
             if root.tab == 2: VerticalLayout {
