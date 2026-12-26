@@ -1,8 +1,9 @@
 package app.phonesync
 
 import android.content.Context
+import java.net.URLDecoder
 
-data class Pc(val host: String, val port: Int, val key: String)
+data class Pc(val host: String, val port: Int, val key: String, val relay: RelayConfig? = null)
 
 object PcStore {
     private fun prefs(context: Context) = context.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
@@ -15,7 +16,9 @@ object PcStore {
     }
 
     fun set(context: Context, pc: Pc) {
-        prefs(context).edit().remove("relay").remove("relay_own").putString("host", pc.host).putInt("port", pc.port).putString("key", pc.key).apply()
+        val edit = prefs(context).edit().remove("relay").remove("relay_own")
+        pc.relay?.let { edit.putString("relay", Relay.json(it).toString()) }
+        edit.putString("host", pc.host).putInt("port", pc.port).putString("key", pc.key).apply()
     }
 
     fun move(context: Context, host: String, port: Int) {
@@ -39,5 +42,19 @@ fun parsePairingLink(link: String): Pc? {
     val port = address[1].toIntOrNull() ?: return null
     val key = params["s"] ?: return null
     if (!ADDRESS.matches(host) || port !in 1..65535 || !KEY.matches(key)) return null
-    return Pc(host, port, key)
+    return Pc(host, port, key, parseRelayParams(params))
+}
+
+private fun parseRelayParams(params: Map<String, String>): RelayConfig? {
+    val (host, port) = parseRelayAddress(params["r"] ?: return null) ?: return null
+    val user = decode(params["u"] ?: "") ?: return null
+    val password = decode(params["p"] ?: "") ?: return null
+    val prefix = parseRelayPrefix(decode(params["t"] ?: "") ?: return null) ?: return null
+    return RelayConfig(host, port, user, password, prefix)
+}
+
+private fun decode(value: String): String? = try {
+    URLDecoder.decode(value, "UTF-8")
+} catch (e: IllegalArgumentException) {
+    null
 }

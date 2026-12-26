@@ -159,7 +159,7 @@ component PairPanel inherits VerticalLayout {
         color: Theme.text-3;
     }
     Text {
-        text: "The code contains the key, so anyone who can see it can pair with this PC. Making a new key disconnects the phone that is paired now.";
+        text: "The code contains the key and any relay login, so keep it private. Anyone who can see it can pair with this PC. Making a new key disconnects the phone that is paired now.";
         wrap: word-wrap;
         font-size: 13px;
         color: Theme.text-3;
@@ -683,7 +683,7 @@ export component MainWindow inherits Window {
                         spacing: 10px;
                         Text { text: "Relay (optional)"; font-size: 14px; font-weight: 600; color: Theme.text; }
                         Text {
-                            text: "Your own MQTT broker, used when the phone can't reach this PC directly. The phone gets these settings the next time it is on the same network.";
+                            text: "Your own MQTT broker, used when the phone can't reach this PC directly. The phone gets these settings from the pairing code, or the next time it is on the same network.";
                             font-size: 13px;
                             color: Theme.text-2;
                             wrap: word-wrap;

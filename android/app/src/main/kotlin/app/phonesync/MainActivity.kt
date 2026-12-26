@@ -245,6 +245,7 @@ class MainActivity : Activity() {
                 Relay.stop()
                 SyncLog.add("paired with ${pc.host}:${pc.port}")
                 KeepAlive.start(this)
+                Relay.ensure(this)
                 refresh()
                 SyncService.instance?.resync()
             }

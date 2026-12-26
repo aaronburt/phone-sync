@@ -32,6 +32,10 @@ object Relay {
         )
     }
 
+    fun json(config: RelayConfig): JSONObject = JSONObject()
+        .put("host", config.host).put("port", config.port).put("user", config.user)
+        .put("password", config.password).put("prefix", config.prefix)
+
     fun save(context: Context, json: String) {
         if (prefs(context).getString("relay", "{}") == json) return
         prefs(context).edit().putString("relay", json).apply()
@@ -46,11 +50,7 @@ object Relay {
             usePc(context)
             return
         }
-        val json = JSONObject()
-        if (own != null) {
-            json.put("host", own.host).put("port", own.port).put("user", own.user)
-                .put("password", own.password).put("prefix", own.prefix)
-        }
+        val json = if (own == null) JSONObject() else json(own)
         prefs(context).edit().putString("relay_own", json.toString()).apply()
         SyncLog.add(if (own == null) "relay turned off on this phone" else "relay set up on this phone")
     }
